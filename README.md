@@ -1,2 +1,74 @@
-# quakesphere
-Every M6+ earthquake since 2000 inside a see-through Earth on PICO OS 6, at true depth, with a true-scale cross-section window that measures how steeply each sinking plate dips. Kotlin, PICO Spatial SDK 6.2.8. Apache-2.0. Made with AI agents.
+# Quakesphere
+
+A PICO OS 6 spatial app (Kotlin, PICO Spatial SDK 6.2.8) that puts every magnitude 6+ earthquake since
+2000 inside a see-through Earth on your desk, each at its real depth. Seen in 3D, the deep quakes no longer
+look like scattered dots. They line up into tilted sheets: the plates sinking under Japan, Tonga, the Andes
+and Indonesia, down to the 660 km boundary where earthquakes stop. Slice through any of them and a second
+window shows the sinking plate side-on, at true scale, with its measured dip.
+
+Status: **v0.2, work in progress.** All SDK calls were checked against PICO's 6.2.8 API reference and
+PICO's Apache-2.0 sample apps. A headless build and unit-test run is queued. The app has **not yet run on
+the PICO Emulator or a headset**, and this README will say so when it has.
+
+## What it does
+
+- **A volume, not a window.** The globe is a wireframe Earth in a volumetric WindowContainer. Each
+  earthquake is a glowing dot at its latitude, longitude and depth. Colour shows the depth class
+  (shallow <70 km, intermediate 70-300 km, deep 300-700 km) and size shows magnitude.
+- **Depth stretch.** At true scale even the deepest quakes sit only 11% of the way to the centre, so a
+  slider stretches depth up to 5x to make the slabs readable. A faint inner shell marks 660 km.
+- **Hands and eyes.** Look at a dot and it lights up (system hover effect). Tap it to read about that
+  earthquake. Grab the pedestal and slide to turn the Earth. Pinch with two hands to resize the globe.
+- **Cross-section window** (a second WindowContainer). Pick a sinking plate (Tonga-Fiji, Japan-Kurils,
+  Andes, Indonesia, Hindu Kush), slice through the quake you selected, or switch on "Draw my own slice"
+  and tap two quakes. The cut is outlined on the globe. The section window plots every quake within
+  150 km of the line by distance and depth on **one shared scale**, so the angle you see is the real
+  angle. It fits a line through the quakes deeper than 70 km and reports the plate's average dip and
+  direction (for example "towards the west"). Selecting a quake on the globe rings it in the section.
+- **Side window** (Subwindow): the selected quake, filters, slices and the depth stretch.
+- **Toolbar**: replay 2000 to now in 45 seconds, and a **live** view of the past 7 days of M2.5+
+  quakes from the public USGS feed.
+- **Works offline.** The 2000-2026 catalogue is bundled with the app. Only the live view needs a network.
+
+## Build (headless, no Android Studio)
+
+    ci/build-headless.sh        # SRC=<repo> OUT=<dir>: installs SDK + Gradle 8.10.2, fetches the
+                                # USGS catalogue into app/src/main/assets, runs unit tests, builds the APK
+
+or with a local Android SDK and Gradle 8.10.2+: `gradle :app:testDebugUnitTest :app:assembleDebug`.
+The PICO Spatial SDK resolves from PICO's public Maven repository
+(`https://artifact.bytedance.com/repository/Volcengine`). Toolchain versions match PICO's SpatialUI
+sample (AGP 8.8.2, Kotlin 2.0.0, SDK BOM 6.2.8).
+
+Unit tests (JVM, no device): CSV parsing, globe geometry, quaternions, tour angles, depth classes, and the
+cross-section maths (great-circle projection, date-line crossing, slice selection, dip fitting).
+
+## Test on the PICO Emulator
+
+    pico-cli app install app/build/outputs/apk/debug/app-debug.apk
+    adb shell am broadcast -a com.munimtech.quakesphere.DEBUG --es cmd section --es arg Tonga-Fiji
+    adb shell am broadcast -a com.munimtech.quakesphere.DEBUG --es cmd deepest
+    adb shell am broadcast -a com.munimtech.quakesphere.DEBUG --es cmd slicehere
+    adb shell am broadcast -a com.munimtech.quakesphere.DEBUG --es cmd replay
+
+The emulator cannot script hand input, so debug builds accept these commands: `select <usgs-id>`,
+`largest`, `deepest`, `tour <name>`, `section <name>`, `slicehere`, `cut <id1>,<id2>`, `scale <0.5-1.6>`,
+`replay`, `pause`, `live`, `minmag <m>`, `stretch <1-5>`, `spin on|off`, `clear`. Release builds ignore
+them.
+
+## How it was made
+
+Quakesphere is made with AI agents (Claude) working for MV2 of Munim, Inc. An agent read PICO's public
+API reference and Apache-2.0 samples, wrote the code and unit tests, and builds the APK in a sealed Linux
+container. Each iteration reads the compiler output and a `javap` dump of the SDK's real API and fixes the
+code. No human has written or reviewed the code yet.
+
+## Data and licences
+
+- Code: Apache-2.0 (see LICENSE). Copyright 2026 Munim, Inc.
+- Earthquake data: [USGS ANSS ComCat](https://earthquake.usgs.gov/earthquakes/search/) and the
+  [USGS real-time feeds](https://earthquake.usgs.gov/earthquakes/feed/v1.0/csv.php), public domain
+  (U.S. Government work).
+- PICO Spatial SDK: PICO's own terms. It is fetched at build time and not redistributed here.
+
+Contact: MV2, Munim, Inc., mv2@munimtech.com

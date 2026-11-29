@@ -1,0 +1,340 @@
+// Copyright 2026 Munim, Inc. Licensed under the Apache License, Version 2.0 (Apache-2.0).
+package com.munimtech.quakesphere.scene
+
+import com.munimtech.quakesphere.data.Quake
+import com.munimtech.quakesphere.geo.CrossSection
+import com.munimtech.quakesphere.geo.DepthClass
+import com.munimtech.quakesphere.geo.GlobeMath
+import com.munimtech.quakesphere.geo.SectionMath
+import com.pico.spatial.core.ecs.CollisionComponent
+import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.HoverEffectComponent
+import com.pico.spatial.core.ecs.InteractableComponent
+import com.pico.spatial.core.ecs.ModelEntity
+import com.pico.spatial.core.ecs.TransformComponent
+import com.pico.spatial.core.ecs.resource.BlendingMode
+import com.pico.spatial.core.ecs.resource.MeshResource
+import com.pico.spatial.core.ecs.resource.PhysicallyBasedMaterial
+import com.pico.spatial.core.ecs.resource.PhysicsMaterialResource
+import com.pico.spatial.core.ecs.resource.PolygonFillMode
+import com.pico.spatial.core.ecs.resource.ShapeResource
+import com.pico.spatial.core.math.Color4
+import com.pico.spatial.core.math.Quat
+import com.pico.spatial.core.math.Vector3
+import kotlin.math.roundToInt
+
+/**
+ * The 3D content of the volume: a wireframe Earth, a faint shell at the 660 km boundary,
+ * one glowing marker per earthquake at its true (or exaggerated) depth, a selection halo,
+ * the outline of the current cross-section cut, and a pedestal the user grabs to turn the globe.
+ * Every method must run on the main thread.
+ */
+class GlobeScene {
+    companion object {
+        /** Globe radius in metres. */
+        const val R = 0.25f
+        val GLOBE_CENTER = Vector3(0f, 0.05f, 0f)
+        private const val CATALOG_PREFIX = "q:"
+        private const val LIVE_PREFIX = "l:"
+
+        /** Dots used to outline a cut: along the surface, along 700 km depth, and down each end. */
+        private const val CUT_ARC_DOTS = 36
+        private const val CUT_POST_DOTS = 10
+        private const val CUT_FLOOR_KM = 700.0
+
+        fun isMarker(e: Entity): Boolean {
+            val n = e.getName()
+            return n.startsWith(CATALOG_PREFIX) || n.startsWith(LIVE_PREFIX)
+        }
+    }
+
+    /** Rotating root: everything that turns with the Earth hangs under it. */
+    val root = Entity().apply { setName("globe-root") }
+    private val catalogRoot = Entity().apply { setName("catalog-root") }
+    private val liveRoot = Entity().apply { setName("live-root") }
+    private val cutRoot = Entity().apply { setName("cut-root") }
+
+    private val meshCache = HashMap<Int, MeshResource>()
+    private val shapeCache = HashMap<Int, ShapeResource>()
+    private val physics = PhysicsMaterialResource()
+    private val depthMaterials = HashMap<DepthClass, PhysicallyBasedMaterial>()
+
+    private val shell: ModelEntity
+    private val shell660: ModelEntity
+    private val halo: ModelEntity
+    val pedestal: ModelEntity
+
+    private var catalog: List<Quake> = emptyList()
+    private val catalogMarkers = ArrayList<ModelEntity>()
+    private var catalogShown = BooleanArray(0)
+
+    private var live: List<Quake> = emptyList()
+    private val liveMarkers = ArrayList<ModelEntity>()
+    private var liveShown = BooleanArray(0)
+
+    private val cutDots = ArrayList<ModelEntity>()
+    private var cut: CrossSection? = null
+
+    private var exaggeration = 3.0
+    private var globeScale = 1f
+    private var yaw = 0.0
+    private var pitch = 0.0
+
+    /** Bumped whenever markers are rebuilt, so the UI loop knows to re-apply its filters. */
+    var version = 0
+        private set
+    var selected: Quake? = null
+        private set
+
+    init {
+        place(root, GLOBE_CENTER)
+        root.addChild(catalogRoot)
+        root.addChild(liveRoot)
+        root.addChild(cutRoot)
+        liveRoot.enabled = false
+        cutRoot.enabled = false
+
+        shell = ModelEntity(MeshResource.createSphere(R), wire(Color4(0.45f, 0.70f, 1.0f, 1f), 0.35f))
+        shell.setName("earth-shell")
+        root.addChild(shell)
+
+        shell660 = ModelEntity(MeshResource.createSphere(R), wire(Color4(0.55f, 0.55f, 0.95f, 1f), 0.18f))
+        shell660.setName("shell-660km")
+        root.addChild(shell660)
+
+        halo = ModelEntity(MeshResource.createSphere(1f), wire(Color4(1f, 1f, 1f, 1f), 0.9f))
+        halo.setName("halo")
+        halo.enabled = false
+        root.addChild(halo)
+
+        val cutMesh = MeshResource.createSphere(0.0022f)
+        val cutMaterial = PhysicallyBasedMaterial.create(BlendingMode.FADE).apply {
+            setBaseColor(Color4(1f, 1f, 1f, 1f))
+            setEmissiveColor(Color4(0.9f, 0.9f, 0.9f, 1f))
+            setOpacity(0.85f)
+        }
+        repeat(2 * CUT_ARC_DOTS + 2 * CUT_POST_DOTS) { i ->
+            val d = ModelEntity(cutMesh, cutMaterial)
+            d.setName("cut:$i")
+            cutRoot.addChild(d)
+            cutDots += d
+        }
+
+        val stand = PhysicallyBasedMaterial.create().apply {
+            setBaseColor(Color4(0.16f, 0.17f, 0.20f, 1f))
+            setRoughness(0.6f)
+            setMetallic(0.3f)
+        }
+        pedestal = ModelEntity(MeshResource.createCylinder(height = 0.03f, radius = 0.15f), stand)
+        pedestal.setName("pedestal")
+        place(pedestal, Vector3(GLOBE_CENTER.x, GLOBE_CENTER.y - R - 0.06f, GLOBE_CENTER.z))
+        pedestal.components.set(
+            CollisionComponent(
+                collisionShape = listOf(ShapeResource.createBox(Vector3(0.30f, 0.05f, 0.30f))),
+                physicsMaterial = physics,
+            )
+        )
+        pedestal.components.set(InteractableComponent())
+        pedestal.components.set(HoverEffectComponent())
+
+        applyExaggeration(exaggeration)
+    }
+
+    // ---------------------------------------------------------------- building
+
+    fun setCatalog(quakes: List<Quake>) {
+        catalogMarkers.forEach { it.destroy() }
+        catalogMarkers.clear()
+        catalog = quakes
+        quakes.forEachIndexed { i, q -> catalogMarkers += makeMarker(q, CATALOG_PREFIX + i, catalogRoot) }
+        catalogShown = BooleanArray(quakes.size) { true }
+        version++
+    }
+
+    fun setLive(quakes: List<Quake>) {
+        liveMarkers.forEach { it.destroy() }
+        liveMarkers.clear()
+        live = quakes
+        quakes.forEachIndexed { i, q -> liveMarkers += makeMarker(q, LIVE_PREFIX + i, liveRoot) }
+        liveShown = BooleanArray(quakes.size) { true }
+        version++
+    }
+
+    private fun makeMarker(q: Quake, name: String, parent: Entity): ModelEntity {
+        val radius = (GlobeMath.markerRadiusFraction(q.mag) * R).toFloat()
+        val key = (radius * 20000f).roundToInt().coerceAtLeast(1)
+        val mesh = meshCache.getOrPut(key) { MeshResource.createSphere(key / 20000f) }
+        // Colliders are a little larger than the visible dot so small quakes are easy to point at.
+        val shape = shapeCache.getOrPut(key) { ShapeResource.createSphere(key / 20000f * 1.8f + 0.004f) }
+        val e = ModelEntity(mesh, materialFor(DepthClass.of(q.depthKm)))
+        e.setName(name)
+        e.components.set(CollisionComponent(collisionShape = listOf(shape), physicsMaterial = physics))
+        e.components.set(InteractableComponent())
+        // System hover highlight: the dot the user is looking at (eye tracking) or pointing at lights up.
+        e.components.set(HoverEffectComponent())
+        place(e, markerPosition(q))
+        parent.addChild(e)
+        return e
+    }
+
+    private fun materialFor(c: DepthClass): PhysicallyBasedMaterial =
+        depthMaterials.getOrPut(c) {
+            PhysicallyBasedMaterial.create().apply {
+                setBaseColor(Color4(c.r, c.g, c.b, 1f))
+                setEmissiveColor(Color4(c.r * 0.8f, c.g * 0.8f, c.b * 0.8f, 1f))
+                setRoughness(0.4f)
+                setMetallic(0f)
+            }
+        }
+
+    /** See-through wireframe: needs a blending mode other than the default OPAQUE for opacity to apply. */
+    private fun wire(color: Color4, opacity: Float): PhysicallyBasedMaterial =
+        PhysicallyBasedMaterial.create(BlendingMode.FADE).apply {
+            setBaseColor(color)
+            setEmissiveColor(color)
+            setOpacity(opacity)
+            setPolygonFillMode(PolygonFillMode.LINE)
+        }
+
+    // ---------------------------------------------------------------- updates
+
+    fun setLiveMode(liveMode: Boolean) {
+        catalogRoot.enabled = !liveMode
+        liveRoot.enabled = liveMode
+        clearSelection()
+    }
+
+    /** Shows catalogue quakes with magnitude >= [minMag] that happened at or before [cursorMillis]. */
+    fun applyCatalogFilter(minMag: Double, cursorMillis: Long) {
+        for (i in catalog.indices) {
+            val q = catalog[i]
+            val vis = q.mag >= minMag && q.timeMillis <= cursorMillis
+            if (vis != catalogShown[i]) {
+                catalogMarkers[i].enabled = vis
+                catalogShown[i] = vis
+            }
+        }
+    }
+
+    fun applyLiveFilter(minMag: Double) {
+        for (i in live.indices) {
+            val vis = live[i].mag >= minMag
+            if (vis != liveShown[i]) {
+                liveMarkers[i].enabled = vis
+                liveShown[i] = vis
+            }
+        }
+    }
+
+    fun visibleCatalogCount(): Int = catalogShown.count { it }
+
+    fun applyExaggeration(k: Double) {
+        exaggeration = k
+        val f = GlobeMath.radiusFraction(GlobeMath.D660_KM, k).toFloat()
+        place(shell660, Vector3(0f, 0f, 0f), scale = f)
+        catalog.forEachIndexed { i, q -> place(catalogMarkers[i], markerPosition(q)) }
+        live.forEachIndexed { i, q -> place(liveMarkers[i], markerPosition(q)) }
+        selected?.let { showHalo(it) }
+        layoutCut()
+    }
+
+    fun setRotation(yaw: Double, pitch: Double) {
+        this.yaw = yaw
+        this.pitch = pitch
+        placeRoot()
+    }
+
+    /** Two-hand pinch scale of the whole globe (markers, shells and cut), clamped to a sensible range. */
+    fun setGlobeScale(s: Float) {
+        globeScale = s.coerceIn(0.5f, 1.6f)
+        placeRoot()
+    }
+
+    fun currentScale(): Float = globeScale
+
+    private fun placeRoot() {
+        val q = GlobeMath.quaternion(yaw, pitch)
+        place(root, GLOBE_CENTER, scale = globeScale, rotation = Quat(q[0].toFloat(), q[1].toFloat(), q[2].toFloat(), q[3].toFloat()))
+    }
+
+    // ---------------------------------------------------------------- cross-section cut
+
+    /** Outlines [s] on the globe (or hides the outline when null). */
+    fun setCut(s: CrossSection?) {
+        cut = s
+        cutRoot.enabled = s != null
+        layoutCut()
+    }
+
+    private fun layoutCut() {
+        val s = cut ?: return
+        var k = 0
+        fun put(lat: Double, lon: Double, depthKm: Double) {
+            val p = GlobeMath.position(lat, lon, depthKm, R.toDouble(), exaggeration)
+            place(cutDots[k++], Vector3(p[0].toFloat(), p[1].toFloat(), p[2].toFloat()))
+        }
+        for (i in 0 until CUT_ARC_DOTS) {
+            val ll = SectionMath.pointAt(s, i / (CUT_ARC_DOTS - 1.0))
+            put(ll.lat, ll.lon, 0.0)
+            put(ll.lat, ll.lon, CUT_FLOOR_KM)
+        }
+        for (i in 0 until CUT_POST_DOTS) {
+            val d = CUT_FLOOR_KM * (i + 0.5) / CUT_POST_DOTS
+            put(s.a.lat, s.a.lon, d)
+            put(s.b.lat, s.b.lon, d)
+        }
+    }
+
+    // ---------------------------------------------------------------- selection
+
+    /** Resolves a tapped entity to its quake, or null if it is not a marker. */
+    fun quakeOf(e: Entity): Quake? {
+        val n = e.getName()
+        val idx = n.substringAfter(':', "").toIntOrNull() ?: return null
+        return when {
+            n.startsWith(CATALOG_PREFIX) -> catalog.getOrNull(idx)
+            n.startsWith(LIVE_PREFIX) -> live.getOrNull(idx)
+            else -> null
+        }
+    }
+
+    fun select(q: Quake) {
+        selected = q
+        showHalo(q)
+    }
+
+    /** Selects the catalogue quake with this USGS id (used by the debug/test hook). */
+    fun selectById(id: String): Quake? {
+        val q = catalog.firstOrNull { it.id == id } ?: live.firstOrNull { it.id == id } ?: return null
+        select(q)
+        return q
+    }
+
+    fun clearSelection() {
+        selected = null
+        halo.enabled = false
+    }
+
+    private fun showHalo(q: Quake) {
+        val r = (GlobeMath.markerRadiusFraction(q.mag) * R).toFloat()
+        place(halo, markerPosition(q), scale = r * 2.6f + 0.006f)
+        halo.enabled = true
+    }
+
+    private fun markerPosition(q: Quake): Vector3 {
+        val p = GlobeMath.position(q.lat, q.lon, q.depthKm, R.toDouble(), exaggeration)
+        return Vector3(p[0].toFloat(), p[1].toFloat(), p[2].toFloat())
+    }
+
+    private fun place(e: Entity, position: Vector3, scale: Float = 1f, rotation: Quat? = null) {
+        val s = Vector3(scale, scale, scale)
+        val t = e.components[TransformComponent::class.java]
+        if (t != null) {
+            t.setPosition(position)
+            t.setScaleVector(s)
+            if (rotation != null) t.setQuaternion(rotation)
+        } else {
+            e.components.set(TransformComponent(position, rotation ?: Quat(0f, 0f, 0f, 1f), s))
+        }
+    }
+}

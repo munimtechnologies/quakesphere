@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Copyright 2026 Munim, Inc. Licensed under the Apache License, Version 2.0 (Apache-2.0).
+# Headless build of Quakesphere in a plain Linux container (no Android Studio, no PICO plugin):
+#   1. install the Android SDK command-line tools and Gradle (cached on /data when writable),
+#   2. bundle the USGS catalogue (every M6+ earthquake since 2000) into the app's assets,
+#   3. run the JVM unit tests and assemble the debug APK,
+#   4. on any outcome, write logs, the APK, and a javap dump of the PICO SDK API to $OUT.
+# Every stage logs "STAGE <name> rc=<n>" to $OUT/steps.txt and the script keeps going.
+set -u
+SRC=${SRC:-/work}
+OUT=${OUT:-/out}
+mkdir -p "$OUT"
+STEPS="$OUT/steps.txt"
+: > "$STEPS"
+log() { echo "$*" | tee -a "$STEPS"; }
+
+CACHE=/data/pico-cache
+if ! (mkdir -p "$CACHE" && touch "$CACHE/.w") 2>/dev/null; then CACHE="$HOME/pico-cache"; mkdir -p "$CACHE"; fi
+log "CACHE $CACHE"
+export ANDROID_HOME="$CACHE/android-sdk"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+export GRADLE_USER_HOME="$CACHE/gradle-home"
+GRADLE_VER=8.10.2
+GRADLE="$CACHE/gradle-$GRADLE_VER/bin/gradle"
+CMDLINE_ZIP=commandlinetools-linux-11076708_latest.zip
+CAT_END=${CAT_END:-2026-11-29}
+java -version 2>&1 | head -1 | tee -a "$STEPS"
+
+# --- toolchain ---
+if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+  mkdir -p "$ANDROID_HOME/cmdline-tools"
+  curl -fsSL -o /tmp/cl.zip "https://dl.google.com/android/repository/$CMDLINE_ZIP" \
+    && unzip -q /tmp/cl.zip -d /tmp/cl && rm -rf "$ANDROID_HOME/cmdline-tools/latest" \
+    && mv /tmp/cl/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+  log "STAGE cmdline-tools rc=$?"
+fi
+SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+# Standard Android SDK licence acceptance for a CI build (Google's Android SDK licence).
+yes 2>/dev/null | "$SDKM" --licenses > "$OUT/sdk_licenses.txt" 2>&1
+"$SDKM" "platforms;android-35" "build-tools;35.0.0" "platform-tools" > "$OUT/sdkmanager.txt" 2>&1
+log "STAGE sdk-packages rc=$?"
+if [ ! -x "$GRADLE" ]; then
+  curl -fsSL -o /tmp/g.zip "https://services.gradle.org/distributions/gradle-$GRADLE_VER-bin.zip" \
+    && unzip -q /tmp/g.zip -d "$CACHE"
+  log "STAGE gradle-download rc=$?"
+fi
+
+# --- project copy ---
+rm -rf /tmp/qs && cp -r "$SRC" /tmp/qs
+rm -rf /tmp/qs/app/build /tmp/qs/build /tmp/qs/.gradle
+echo "sdk.dir=$ANDROID_HOME" > /tmp/qs/local.properties
+
+# --- data: USGS ComCat, public domain ---
+ASSETS=/tmp/qs/app/src/main/assets
+mkdir -p "$ASSETS"
+CAT="$ASSETS/catalog_m6_2000_2026.csv"
+if [ -s "$SRC/app/src/main/assets/catalog_m6_2000_2026.csv" ]; then
+  log "STAGE catalog-bundled-in-repo rc=0"
+else
+  URL="https://earthquake.usgs.gov/fdsnws/event/1/query?format=csv&starttime=2000-01-01&endtime=$CAT_END&minmagnitude=6&eventtype=earthquake&orderby=time-asc"
+  curl -fsSL --retry 3 -o "$CAT" "$URL"
+  log "STAGE catalog-download rc=$? rows=$(($(wc -l < "$CAT" 2>/dev/null || echo 1) - 1))"
+fi
+mkdir -p "$OUT/data" && cp "$CAT" "$OUT/data/" 2>/dev/null
+
+# --- tests + build ---
+( cd /tmp/qs && "$GRADLE" --no-daemon --console=plain :app:testDebugUnitTest ) > "$OUT/test.txt" 2>&1
+RC_T=$?
+log "STAGE unit-tests rc=$RC_T"
+mkdir -p "$OUT/test-results"
+cp -r /tmp/qs/app/build/test-results/testDebugUnitTest/. "$OUT/test-results/" 2>/dev/null
+grep -hoE 'tests="[0-9]+" skipped="[0-9]+" failures="[0-9]+" errors="[0-9]+"' "$OUT"/test-results/*.xml 2>/dev/null | tee -a "$STEPS"
+
+( cd /tmp/qs && "$GRADLE" --no-daemon --console=plain :app:assembleDebug ) > "$OUT/build.txt" 2>&1
+RC_B=$?
+log "STAGE assembleDebug rc=$RC_B"
+grep -E '^e: ' "$OUT/build.txt" > "$OUT/compile_errors.txt" 2>/dev/null
+log "compile errors: $(wc -l < "$OUT/compile_errors.txt")"
+
+mkdir -p "$OUT/apk"
+APK=$(ls /tmp/qs/app/build/outputs/apk/debug/*.apk 2>/dev/null | head -1)
+if [ -n "$APK" ]; then
+  cp "$APK" "$OUT/apk/quakesphere-debug.apk"
+  sha256sum "$OUT/apk/quakesphere-debug.apk" | tee -a "$STEPS"
+  "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$APK" > "$OUT/apk/badging.txt" 2>&1
+  unzip -l "$APK" > "$OUT/apk/listing.txt" 2>&1
+fi
+MM=$(find /tmp/qs/app/build/intermediates -path '*merged_manifest*' -name AndroidManifest.xml 2>/dev/null | head -1)
+[ -n "$MM" ] && cp "$MM" "$OUT/apk/merged_AndroidManifest.xml"
+
+# --- javap dump of the PICO SDK API actually resolved (to fix compile errors next iteration) ---
+mkdir -p "$OUT/api" /tmp/api
+find "$GRADLE_USER_HOME/caches/modules-2/files-2.1" -path '*com.pico.spatial*' -name '*.aar' 2>/dev/null | while read -r AAR; do
+  NAME=$(basename "$AAR" .aar)
+  D=/tmp/api/$NAME; mkdir -p "$D"
+  (cd "$D" && unzip -q -o "$AAR" classes.jar AndroidManifest.xml 2>/dev/null)
+  [ -f "$D/AndroidManifest.xml" ] && cp "$D/AndroidManifest.xml" "$OUT/api/$NAME.AndroidManifest.xml"
+  [ -f "$D/classes.jar" ] || continue
+  unzip -Z1 "$D/classes.jar" | grep '\.class$' | grep -v '\$[0-9]' | sed 's/\.class$//; s#/#.#g' > "$OUT/api/$NAME.classes.txt"
+  grep -v '^$' "$OUT/api/$NAME.classes.txt" | xargs -r -n 200 javap -public -cp "$D/classes.jar" > "$OUT/api/$NAME.api.txt" 2>&1
+  log "api $NAME classes=$(wc -l < "$OUT/api/$NAME.classes.txt")"
+done
+
+du -sh "$CACHE" 2>/dev/null | tee -a "$STEPS"
+log "RESULT tests=$RC_T build=$RC_B"
+exit 0

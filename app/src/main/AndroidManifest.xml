@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 Munim, Inc. Licensed under the Apache License, Version 2.0 (Apache-2.0). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Only used for the optional "Live: past 7 days" view (public USGS feed). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:name=".app.QuakeApplication"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.SpatialApp"
+        tools:targetApi="35">
+
+        <activity
+            android:name=".app.LaunchActivity"
+            android:exported="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|uiMode|keyboardHidden|navigation|keyboard"
+            android:theme="@style/Theme.SpatialApp">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- The default WindowContainer: a volume that holds the globe. -->
+            <meta-data
+                android:name="pico.spatial.windowcontainer.id"
+                android:value="Default" />
+            <!-- 2 = Volumetric (custom depth). -->
+            <meta-data
+                android:name="pico.spatial.windowcontainer.style"
+                android:value="2" />
+            <!-- Width x height x depth in dp (same format as PICO's Physics sample); matches VOLUME_SIZE in Main.kt. -->
+            <meta-data
+                android:name="pico.spatial.windowcontainer.defaultsize"
+                android:value="1400x1400x1400" />
+            <!-- 2 = Fixed world scale: the globe keeps its physical size, like an object on a desk. -->
+            <meta-data
+                android:name="pico.spatial.windowcontainer.worldscaletype"
+                android:value="2" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.materialbackground"
+                android:value="0" />
+        </activity>
+
+        <!-- Debug hook for scripted emulator tests and demo recording (adb shell am broadcast). -->
+        <receiver
+            android:name=".app.DebugCommandReceiver"
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="com.munimtech.quakesphere.DEBUG" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>
