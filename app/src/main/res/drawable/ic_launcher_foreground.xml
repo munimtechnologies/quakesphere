@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 Munim, Inc. Licensed under the Apache License, Version 2.0 (Apache-2.0).
+     Quakesphere icon: a wireframe Earth with the 660 km shell inside and a sinking plate drawn as a
+     dipping line of quakes, shallow (orange) to intermediate (yellow) to deep (blue). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Earth's surface -->
+    <path
+        android:strokeColor="#7DB8FF"
+        android:strokeWidth="2.5"
+        android:fillColor="#00000000"
+        android:pathData="M28,54 a26,26 0 1,0 52,0 a26,26 0 1,0 -52,0 z" />
+    <!-- equator and a meridian -->
+    <path
+        android:strokeColor="#7DB8FF"
+        android:strokeAlpha="0.5"
+        android:strokeWidth="1.2"
+        android:fillColor="#00000000"
+        android:pathData="M28,54 a26,8 0 1,0 52,0 a26,8 0 1,0 -52,0 z" />
+    <path
+        android:strokeColor="#7DB8FF"
+        android:strokeAlpha="0.5"
+        android:strokeWidth="1.2"
+        android:fillColor="#00000000"
+        android:pathData="M54,28 a10,26 0 1,0 0,52 a10,26 0 1,0 0,-52 z" />
+    <!-- 660 km boundary -->
+    <path
+        android:strokeColor="#8C8CF2"
+        android:strokeAlpha="0.7"
+        android:strokeWidth="1.2"
+        android:fillColor="#00000000"
+        android:pathData="M34,54 a20,20 0 1,0 40,0 a20,20 0 1,0 -40,0 z" />
+    <!-- a sinking plate: shallow, intermediate and deep quakes -->
+    <path
+        android:fillColor="#FF6B2E"
+        android:pathData="M63,36 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0 z M60.5,41 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 z" />
+    <path
+        android:fillColor="#FFD940"
+        android:pathData="M57.5,46 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 z M54.8,51 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 z" />
+    <path
+        android:fillColor="#4DBFFF"
+        android:pathData="M51.8,57 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 z M49,62 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0 z" />
+</vector>

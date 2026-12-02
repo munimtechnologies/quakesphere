@@ -1,14 +1,15 @@
 # Quakesphere
 
-A PICO OS 6 spatial app (Kotlin, PICO Spatial SDK 6.2.8) that puts every magnitude 6+ earthquake since
+A PICO OS 6 spatial app (Kotlin, PICO Spatial SDK 6.3.4) that puts every magnitude 6+ earthquake since
 2000 inside a see-through Earth on your desk, each at its real depth. Seen in 3D, the deep quakes no longer
 look like scattered dots. They line up into tilted sheets: the plates sinking under Japan, Tonga, the Andes
 and Indonesia, down to the 660 km boundary where earthquakes stop. Slice through any of them and a second
-window shows the sinking plate side-on, at true scale, with its measured dip.
+window shows the sinking plate side-on, at true scale, with its measured dip. Replay 26 years in 45 seconds
+and every great quake rings from the spot where it struck, lower the deeper it was.
 
-Status: **v0.2, work in progress.** All SDK calls were checked against PICO's 6.2.8 API reference and
-PICO's Apache-2.0 sample apps. A headless build and unit-test run is queued. The app has **not yet run on
-the PICO Emulator or a headset**, and this README will say so when it has.
+Status: **v0.3, work in progress.** All SDK calls were checked against PICO's API reference (6.2.8 and
+6.3.4) and PICO's Apache-2.0 sample apps. A headless build and unit-test run is queued. The app has
+**not yet compiled or run on the PICO Emulator or a headset**, and this README will say so when it has.
 
 ## What it does
 
@@ -17,15 +18,21 @@ the PICO Emulator or a headset**, and this README will say so when it has.
   (shallow <70 km, intermediate 70-300 km, deep 300-700 km) and size shows magnitude.
 - **Depth stretch.** At true scale even the deepest quakes sit only 11% of the way to the centre, so a
   slider stretches depth up to 5x to make the slabs readable. A faint inner shell marks 660 km.
-- **Hands and eyes.** Look at a dot and it lights up (system hover effect). Tap it to read about that
-  earthquake. Grab the pedestal and slide to turn the Earth. Pinch with two hands to resize the globe.
+- **Hands and eyes.** Look at a dot and it lights up (system hover effect). Tap it, and a small label
+  floats above it, turned towards you, with its magnitude, depth, place and date. Grab the pedestal and
+  slide to turn the Earth. Pinch with two hands to resize the globe.
 - **Cross-section window** (a second WindowContainer). Pick a sinking plate (Tonga-Fiji, Japan-Kurils,
   Andes, Indonesia, Hindu Kush), slice through the quake you selected, or switch on "Draw my own slice"
   and tap two quakes. The cut is outlined on the globe. The section window plots every quake within
   150 km of the line by distance and depth on **one shared scale**, so the angle you see is the real
   angle. It fits a line through the quakes deeper than 70 km and reports the plate's average dip and
   direction (for example "towards the west"). Selecting a quake on the globe rings it in the section.
-- **Side window** (Subwindow): the selected quake, filters, slices and the depth stretch.
+  During a replay the section fills in with time, so you watch the plate's outline appear quake by quake.
+- **Spatial sound.** During the replay each M7+ quake plays a short tone from its own position on the
+  globe. Pitch falls with depth (eight steps over two and a half octaves, 0 to 700 km), so a burst of
+  deep quakes under Tonga sounds different from a shallow sequence off Japan. The tones are synthesised
+  in the app; there are no audio files.
+- **Side window** (Subwindow): the selected quake, filters, slices, depth stretch, spin and sound.
 - **Toolbar**: replay 2000 to now in 45 seconds, and a **live** view of the past 7 days of M2.5+
   quakes from the public USGS feed.
 - **Works offline.** The 2000-2026 catalogue is bundled with the app. Only the live view needs a network.
@@ -38,10 +45,11 @@ the PICO Emulator or a headset**, and this README will say so when it has.
 or with a local Android SDK and Gradle 8.10.2+: `gradle :app:testDebugUnitTest :app:assembleDebug`.
 The PICO Spatial SDK resolves from PICO's public Maven repository
 (`https://artifact.bytedance.com/repository/Volcengine`). Toolchain versions match PICO's SpatialUI
-sample (AGP 8.8.2, Kotlin 2.0.0, SDK BOM 6.2.8).
+sample (AGP 8.8.2, Kotlin 2.0.0, SDK BOM 6.3.4). `-PspatialBom=6.2.8` builds against the previous SDK.
 
-Unit tests (JVM, no device): CSV parsing, globe geometry, quaternions, tour angles, depth classes, and the
-cross-section maths (great-circle projection, date-line crossing, slice selection, dip fitting).
+Unit tests (JVM, no device): CSV parsing, globe geometry, quaternions, tour angles, depth classes, label
+placement, the cross-section maths (great-circle projection, date-line crossing, slice selection, dip
+fitting), and the replay sound (depth bands, pitch steps, WAV encoding, which quakes ring each frame).
 
 ## Test on the PICO Emulator
 
@@ -53,8 +61,8 @@ cross-section maths (great-circle projection, date-line crossing, slice selectio
 
 The emulator cannot script hand input, so debug builds accept these commands: `select <usgs-id>`,
 `largest`, `deepest`, `tour <name>`, `section <name>`, `slicehere`, `cut <id1>,<id2>`, `scale <0.5-1.6>`,
-`replay`, `pause`, `live`, `minmag <m>`, `stretch <1-5>`, `spin on|off`, `clear`. Release builds ignore
-them.
+`replay`, `pause`, `live`, `minmag <m>`, `stretch <1-5>`, `spin on|off`, `sound on|off`, `clear`.
+Release builds ignore them.
 
 ## How it was made
 
@@ -62,6 +70,15 @@ Quakesphere is made with AI agents (Claude) working for MV2 of Munim, Inc. An ag
 API reference and Apache-2.0 samples, wrote the code and unit tests, and builds the APK in a sealed Linux
 container. Each iteration reads the compiler output and a `javap` dump of the SDK's real API and fixes the
 code. No human has written or reviewed the code yet.
+
+## Changelog
+
+- **0.3.0** (2026-12-02): moved to PICO Spatial SDK 6.3.4 (released 2026-12-02); floating label on the
+  selected quake (AttachmentPanel + LookAt); depth-pitched spatial sound in the replay
+  (ObjectAudioComponent, synthesised WAV tones); the cross-section fills in during the replay; app icon;
+  `resizetype` set for the volume; unused tracking module dropped.
+- **0.2.0** (2026-11-29): cross-section window, gaze highlight, two-hand scale, see-through shell fix.
+- **0.1.0** (2026-11-26): globe volume, depth stretch, quake cards, replay, live feed.
 
 ## Data and licences
 

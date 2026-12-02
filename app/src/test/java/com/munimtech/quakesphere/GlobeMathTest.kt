@@ -99,4 +99,17 @@ class GlobeMathTest {
         assertEquals(DepthClass.DEEP, DepthClass.of(300.0))
         assertEquals(DepthClass.DEEP, DepthClass.of(690.0))
     }
+
+    @Test
+    fun labelSitsOutsideTheSurfaceAboveItsQuake() {
+        val r = 0.25
+        for ((lat, lon) in listOf(38.3 to 142.4, -20.0 to -178.0, 0.0 to 0.0, 89.0 to 10.0)) {
+            val label = GlobeMath.labelPosition(lat, lon, r)
+            val surface = GlobeMath.position(lat, lon, 0.0, r, 1.0)
+            assertEquals(r * 1.16, norm(label), 1e-12)
+            // Same direction from the centre as the epicentre: the label points straight down at it.
+            val cos = (label[0] * surface[0] + label[1] * surface[1] + label[2] * surface[2]) / (norm(label) * norm(surface))
+            assertEquals(1.0, cos, 1e-12)
+        }
+    }
 }

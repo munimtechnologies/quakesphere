@@ -27,4 +27,7 @@ object SectionStore {
 
     /** The quake selected on the globe, highlighted in the slice too. */
     var selected by mutableStateOf<Quake?>(null)
+
+    /** Replay time cursor (epoch ms); the slice only shows quakes up to it, so it fills in during a replay. */
+    var cursorMillis by mutableStateOf(Long.MAX_VALUE)
 }

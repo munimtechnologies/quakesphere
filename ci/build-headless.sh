@@ -3,8 +3,9 @@
 # Headless build of Quakesphere in a plain Linux container (no Android Studio, no PICO plugin):
 #   1. install the Android SDK command-line tools and Gradle (cached on /data when writable),
 #   2. bundle the USGS catalogue (every M6+ earthquake since 2000) into the app's assets,
-#   3. run the JVM unit tests and assemble the debug APK,
-#   4. on any outcome, write logs, the APK, and a javap dump of the PICO SDK API to $OUT.
+#   3. run the JVM unit tests and assemble the debug APK against PICO Spatial SDK 6.3.4,
+#   4. if that build fails, try again against SDK 6.2.8 so the two error lists can be compared,
+#   5. on any outcome, write logs, the APK, and a javap dump of the PICO SDK API to $OUT.
 # Every stage logs "STAGE <name> rc=<n>" to $OUT/steps.txt and the script keeps going.
 set -u
 SRC=${SRC:-/work}
@@ -23,7 +24,7 @@ export GRADLE_USER_HOME="$CACHE/gradle-home"
 GRADLE_VER=8.10.2
 GRADLE="$CACHE/gradle-$GRADLE_VER/bin/gradle"
 CMDLINE_ZIP=commandlinetools-linux-11076708_latest.zip
-CAT_END=${CAT_END:-2026-11-29}
+CAT_END=${CAT_END:-2026-12-02}
 java -version 2>&1 | head -1 | tee -a "$STEPS"
 
 # --- toolchain ---
@@ -62,31 +63,48 @@ else
   log "STAGE catalog-download rc=$? rows=$(($(wc -l < "$CAT" 2>/dev/null || echo 1) - 1))"
 fi
 mkdir -p "$OUT/data" && cp "$CAT" "$OUT/data/" 2>/dev/null
+sha256sum "$CAT" 2>/dev/null | tee -a "$STEPS"
 
-# --- tests + build ---
+# --- tests + build (primary: SDK 6.3.4 from gradle.properties) ---
 ( cd /tmp/qs && "$GRADLE" --no-daemon --console=plain :app:testDebugUnitTest ) > "$OUT/test.txt" 2>&1
 RC_T=$?
 log "STAGE unit-tests rc=$RC_T"
 mkdir -p "$OUT/test-results"
 cp -r /tmp/qs/app/build/test-results/testDebugUnitTest/. "$OUT/test-results/" 2>/dev/null
 grep -hoE 'tests="[0-9]+" skipped="[0-9]+" failures="[0-9]+" errors="[0-9]+"' "$OUT"/test-results/*.xml 2>/dev/null | tee -a "$STEPS"
+grep -hE '^(e|w): ' "$OUT/test.txt" > "$OUT/test_compile_messages.txt" 2>/dev/null
 
 ( cd /tmp/qs && "$GRADLE" --no-daemon --console=plain :app:assembleDebug ) > "$OUT/build.txt" 2>&1
 RC_B=$?
-log "STAGE assembleDebug rc=$RC_B"
+log "STAGE assembleDebug sdk=6.3.4 rc=$RC_B"
 grep -E '^e: ' "$OUT/build.txt" > "$OUT/compile_errors.txt" 2>/dev/null
-log "compile errors: $(wc -l < "$OUT/compile_errors.txt")"
+grep -E '^w: ' "$OUT/build.txt" > "$OUT/compile_warnings.txt" 2>/dev/null
+log "compile errors: $(wc -l < "$OUT/compile_errors.txt") warnings: $(wc -l < "$OUT/compile_warnings.txt")"
+grep -E 'Could not (resolve|find)|What went wrong' -A4 "$OUT/build.txt" > "$OUT/build_failure_summary.txt" 2>/dev/null
 
 mkdir -p "$OUT/apk"
 APK=$(ls /tmp/qs/app/build/outputs/apk/debug/*.apk 2>/dev/null | head -1)
 if [ -n "$APK" ]; then
   cp "$APK" "$OUT/apk/quakesphere-debug.apk"
   sha256sum "$OUT/apk/quakesphere-debug.apk" | tee -a "$STEPS"
+  ls -l "$OUT/apk/quakesphere-debug.apk" | tee -a "$STEPS"
   "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$APK" > "$OUT/apk/badging.txt" 2>&1
   unzip -l "$APK" > "$OUT/apk/listing.txt" 2>&1
 fi
 MM=$(find /tmp/qs/app/build/intermediates -path '*merged_manifest*' -name AndroidManifest.xml 2>/dev/null | head -1)
 [ -n "$MM" ] && cp "$MM" "$OUT/apk/merged_AndroidManifest.xml"
+
+# --- fallback: the same source against SDK 6.2.8, only when 6.3.4 failed ---
+RC_F=skipped
+if [ "$RC_B" != "0" ]; then
+  ( cd /tmp/qs && "$GRADLE" --no-daemon --console=plain -PspatialBom=6.2.8 :app:assembleDebug ) > "$OUT/build-6.2.8.txt" 2>&1
+  RC_F=$?
+  log "STAGE assembleDebug sdk=6.2.8 rc=$RC_F"
+  grep -E '^e: ' "$OUT/build-6.2.8.txt" > "$OUT/compile_errors-6.2.8.txt" 2>/dev/null
+  log "compile errors (6.2.8): $(wc -l < "$OUT/compile_errors-6.2.8.txt")"
+  APK=$(ls /tmp/qs/app/build/outputs/apk/debug/*.apk 2>/dev/null | head -1)
+  [ -n "$APK" ] && cp "$APK" "$OUT/apk/quakesphere-debug-sdk6.2.8.apk"
+fi
 
 # --- javap dump of the PICO SDK API actually resolved (to fix compile errors next iteration) ---
 mkdir -p "$OUT/api" /tmp/api
@@ -102,5 +120,5 @@ find "$GRADLE_USER_HOME/caches/modules-2/files-2.1" -path '*com.pico.spatial*' -
 done
 
 du -sh "$CACHE" 2>/dev/null | tee -a "$STEPS"
-log "RESULT tests=$RC_T build=$RC_B"
+log "RESULT tests=$RC_T build=$RC_B fallback=$RC_F"
 exit 0

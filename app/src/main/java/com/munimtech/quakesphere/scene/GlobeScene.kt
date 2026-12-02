@@ -1,17 +1,26 @@
 // Copyright 2026 Munim, Inc. Licensed under the Apache License, Version 2.0 (Apache-2.0).
 package com.munimtech.quakesphere.scene
 
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import com.munimtech.quakesphere.audio.Tones
 import com.munimtech.quakesphere.data.Quake
 import com.munimtech.quakesphere.geo.CrossSection
 import com.munimtech.quakesphere.geo.DepthClass
 import com.munimtech.quakesphere.geo.GlobeMath
 import com.munimtech.quakesphere.geo.SectionMath
+import com.pico.spatial.core.ecs.AttachmentPanelComponent
 import com.pico.spatial.core.ecs.CollisionComponent
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.HoverEffectComponent
 import com.pico.spatial.core.ecs.InteractableComponent
+import com.pico.spatial.core.ecs.LookAtComponent
+import com.pico.spatial.core.ecs.LookAtForwardDirection
 import com.pico.spatial.core.ecs.ModelEntity
+import com.pico.spatial.core.ecs.ObjectAudioComponent
 import com.pico.spatial.core.ecs.TransformComponent
+import com.pico.spatial.core.ecs.resource.AudioResource
 import com.pico.spatial.core.ecs.resource.BlendingMode
 import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.PhysicallyBasedMaterial
@@ -21,16 +30,19 @@ import com.pico.spatial.core.ecs.resource.ShapeResource
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
+import java.io.File
 import kotlin.math.roundToInt
 
 /**
  * The 3D content of the volume: a wireframe Earth, a faint shell at the 660 km boundary,
- * one glowing marker per earthquake at its true (or exaggerated) depth, a selection halo,
- * the outline of the current cross-section cut, and a pedestal the user grabs to turn the globe.
- * Every method must run on the main thread.
+ * one glowing marker per earthquake at its true (or exaggerated) depth, a selection halo with a floating
+ * label, the outline of the current cross-section cut, a small pool of positional sound emitters for the
+ * replay, and a pedestal the user grabs to turn the globe. Every method must run on the main thread.
  */
 class GlobeScene {
     companion object {
+        private const val TAG = "GlobeScene"
+
         /** Globe radius in metres. */
         const val R = 0.25f
         val GLOBE_CENTER = Vector3(0f, 0.05f, 0f)
@@ -41,6 +53,9 @@ class GlobeScene {
         private const val CUT_ARC_DOTS = 36
         private const val CUT_POST_DOTS = 10
         private const val CUT_FLOOR_KM = 700.0
+
+        /** Sound emitters reused round-robin; more than enough for the replay's at most 3 tones per frame. */
+        private const val SOUND_POOL = 8
 
         fun isMarker(e: Entity): Boolean {
             val n = e.getName()
@@ -63,6 +78,15 @@ class GlobeScene {
     private val shell660: ModelEntity
     private val halo: ModelEntity
     val pedestal: ModelEntity
+
+    /** Floating label above the selected quake; gets its panel from the UI via [attachLabel]. */
+    private val label = Entity().apply { setName("label") }
+    private var labelAttached = false
+
+    private val emitters = ArrayList<Entity>()
+    private val tones = arrayOfNulls<AudioResource>(Tones.BANDS)
+    private var nextEmitter = 0
+    private var soundReady = false
 
     private var catalog: List<Quake> = emptyList()
     private val catalogMarkers = ArrayList<ModelEntity>()
@@ -106,6 +130,16 @@ class GlobeScene {
         halo.setName("halo")
         halo.enabled = false
         root.addChild(halo)
+
+        label.enabled = false
+        root.addChild(label)
+
+        repeat(SOUND_POOL) { i ->
+            val e = Entity()
+            e.setName("sound:$i")
+            root.addChild(e)
+            emitters += e
+        }
 
         val cutMesh = MeshResource.createSphere(0.0022f)
         val cutMaterial = PhysicallyBasedMaterial.create(BlendingMode.FADE).apply {
@@ -195,6 +229,67 @@ class GlobeScene {
             setOpacity(opacity)
             setPolygonFillMode(PolygonFillMode.LINE)
         }
+
+    // ---------------------------------------------------------------- floating label
+
+    /**
+     * Gives the label entity its 2D panel (built by the UI with attachmentPanelComponent) and makes it turn
+     * to face the viewer. Safe to call once; failures leave the app working without the label.
+     */
+    fun attachLabel(panel: AttachmentPanelComponent) {
+        try {
+            label.components.set(panel)
+            label.components.set(
+                LookAtComponent().apply {
+                    setViewerAsTarget()
+                    alignLocalUpToWorldUp = true
+                    lookAtForwardDirection = LookAtForwardDirection.POSITIVE_Z
+                }
+            )
+            labelAttached = true
+            selected?.let { showHalo(it) }
+        } catch (t: Throwable) {
+            Log.w(TAG, "floating label unavailable", t)
+            labelAttached = false
+        }
+    }
+
+    // ---------------------------------------------------------------- sound
+
+    /**
+     * Writes the synthesised depth tones to the cache and loads them as audio resources. Any failure
+     * (missing codec, emulator without audio) just leaves the replay silent.
+     */
+    fun loadSound(context: Context) {
+        try {
+            val dir = File(context.cacheDir, "tones").apply { mkdirs() }
+            for (b in 0 until Tones.BANDS) {
+                val f = File(dir, "band_$b.wav")
+                if (!f.exists() || f.length() <= 44L) f.writeBytes(Tones.wav(Tones.pluck(Tones.bandHz(b))))
+                tones[b] = AudioResource.load("quake-band-$b", Uri.fromFile(f), context)
+            }
+            soundReady = true
+        } catch (t: Throwable) {
+            Log.w(TAG, "replay sound unavailable", t)
+            soundReady = false
+        }
+    }
+
+    /** Plays [q]'s depth tone from the quake's own position on the globe (spatial audio). */
+    fun playQuake(q: Quake) {
+        if (!soundReady) return
+        val res = tones[Tones.band(q.depthKm)] ?: return
+        try {
+            val e = emitters[nextEmitter]
+            nextEmitter = (nextEmitter + 1) % emitters.size
+            e.components.set(ObjectAudioComponent(volume = Tones.volume(q.mag)))
+            place(e, markerPosition(q))
+            e.playAudio(res)
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not play a replay tone; muting the replay", t)
+            soundReady = false
+        }
+    }
 
     // ---------------------------------------------------------------- updates
 
@@ -313,12 +408,18 @@ class GlobeScene {
     fun clearSelection() {
         selected = null
         halo.enabled = false
+        label.enabled = false
     }
 
     private fun showHalo(q: Quake) {
         val r = (GlobeMath.markerRadiusFraction(q.mag) * R).toFloat()
         place(halo, markerPosition(q), scale = r * 2.6f + 0.006f)
         halo.enabled = true
+        if (labelAttached) {
+            val p = GlobeMath.labelPosition(q.lat, q.lon, R.toDouble())
+            place(label, Vector3(p[0].toFloat(), p[1].toFloat(), p[2].toFloat()))
+            label.enabled = true
+        }
     }
 
     private fun markerPosition(q: Quake): Vector3 {

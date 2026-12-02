@@ -31,6 +31,9 @@ class AppState(val catalog: Catalog) {
     var tour by mutableStateOf<SlabTour?>(null)
     var visibleCount by mutableStateOf(0)
 
+    /** Replay sound: each M7+ quake plays a tone from its place on the globe, pitched by depth. */
+    var soundOn by mutableStateOf(true)
+
     /** Cut mode: the next two quakes the user taps define a cross-section through them. */
     var cutMode by mutableStateOf(false)
     var cutFirst by mutableStateOf<Quake?>(null)

@@ -35,7 +35,7 @@ object QuakeRepository {
                 val conn = URL(LIVE_FEED_URL).openConnection() as HttpURLConnection
                 conn.connectTimeout = 8000
                 conn.readTimeout = 15000
-                conn.setRequestProperty("User-Agent", "Quakesphere/0.2 (PICO OS 6 app)")
+                conn.setRequestProperty("User-Agent", "Quakesphere/0.3 (PICO OS 6 app)")
                 try {
                     if (conn.responseCode != 200) return@withContext null
                     val text = conn.inputStream.bufferedReader().use { it.readText() }

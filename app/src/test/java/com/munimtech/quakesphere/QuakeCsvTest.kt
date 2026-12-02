@@ -1,7 +1,9 @@
 // Copyright 2026 Munim, Inc. Licensed under the Apache License, Version 2.0 (Apache-2.0).
 package com.munimtech.quakesphere
 
+import com.munimtech.quakesphere.data.Catalog
 import com.munimtech.quakesphere.data.QuakeCsv
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -66,5 +68,18 @@ class QuakeCsvTest {
     fun emptyInputGivesEmptyList() {
         assertTrue(QuakeCsv.parse("").isEmpty())
         assertTrue(QuakeCsv.parse("foo,bar\n1,2\n").isEmpty())
+    }
+
+    @Test
+    fun catalogColumnsFollowTimeOrder() {
+        val csv = "time,latitude,longitude,depth,mag,id\n" +
+            "2010-01-01T00:00:00.000Z,1,2,30,7.1,b\n" +
+            "2005-01-01T00:00:00.000Z,3,4,600,6.2,a\n"
+        val c = Catalog(QuakeCsv.parse(csv), "t")
+        assertEquals(listOf("a", "b"), c.quakes.map { it.id })
+        assertArrayEquals(doubleArrayOf(6.2, 7.1), c.mags, 0.0)
+        assertTrue(c.times[0] < c.times[1])
+        assertEquals(c.times[0], c.startMillis)
+        assertEquals(c.times[1], c.endMillis)
     }
 }

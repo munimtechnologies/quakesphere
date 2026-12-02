@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 Munim, Inc. Licensed under the Apache License, Version 2.0 (Apache-2.0). -->
+<resources>
+    <!-- Deep ocean blue behind the icon's wireframe Earth. -->
+    <color name="ic_launcher_background">#0B1B2E</color>
+</resources>

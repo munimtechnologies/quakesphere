@@ -8,6 +8,8 @@
 
     <application
         android:name=".app.QuakeApplication"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.SpatialApp"
@@ -35,6 +37,10 @@
             <meta-data
                 android:name="pico.spatial.windowcontainer.defaultsize"
                 android:value="1400x1400x1400" />
+            <!-- 2 = ContentSize: the root's windowConstraints(width, height, depth) set the volume's size. -->
+            <meta-data
+                android:name="pico.spatial.windowcontainer.resizetype"
+                android:value="2" />
             <!-- 2 = Fixed world scale: the globe keeps its physical size, like an object on a desk. -->
             <meta-data
                 android:name="pico.spatial.windowcontainer.worldscaletype"

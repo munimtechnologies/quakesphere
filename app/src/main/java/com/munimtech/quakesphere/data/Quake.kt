@@ -14,17 +14,19 @@ data class Quake(
     val place: String,
 )
 
-/** A parsed catalogue plus its time span. */
+/** A parsed catalogue plus its time span. Quakes are sorted by time (QuakeCsv.parse guarantees it). */
 class Catalog(val quakes: List<Quake>, val label: String) {
     val startMillis: Long = quakes.minOfOrNull { it.timeMillis } ?: 0L
     val endMillis: Long = quakes.maxOfOrNull { it.timeMillis } ?: 0L
     val deepest: Quake? = quakes.maxByOrNull { it.depthKm }
     val largest: Quake? = quakes.maxByOrNull { it.mag }
 
-    /** Column arrays for fast cross-section selection. */
+    /** Column arrays for fast cross-section selection and replay lookups. */
     val lats: DoubleArray by lazy { DoubleArray(quakes.size) { quakes[it].lat } }
     val lons: DoubleArray by lazy { DoubleArray(quakes.size) { quakes[it].lon } }
     val depths: DoubleArray by lazy { DoubleArray(quakes.size) { quakes[it].depthKm } }
+    val times: LongArray by lazy { LongArray(quakes.size) { quakes[it].timeMillis } }
+    val mags: DoubleArray by lazy { DoubleArray(quakes.size) { quakes[it].mag } }
 
     companion object {
         val EMPTY = Catalog(emptyList(), "no data")

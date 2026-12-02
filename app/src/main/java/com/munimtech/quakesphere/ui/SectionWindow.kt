@@ -25,6 +25,8 @@ import com.munimtech.quakesphere.geo.SectionMath
 import com.munimtech.quakesphere.ui.SectionPlot.PLOT_H_DP
 import com.munimtech.quakesphere.ui.SectionPlot.PLOT_W_DP
 import com.pico.spatial.ui.design.Text
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -42,7 +44,8 @@ object SectionPlot {
 /**
  * The cross-section window: every quake within the slice, drawn by distance along the cut (left to right)
  * and depth (top to bottom) at true scale, with a fitted line through the quakes deeper than 70 km and the
- * plate's average dip. It follows SectionStore, so it updates when the user picks a new slice on the globe.
+ * plate's average dip. It follows SectionStore, so it updates when the user picks a new slice on the globe,
+ * and during a replay it fills in with time, so the plate's outline grows quake by quake.
  */
 @Composable
 fun SectionWindow(modifier: Modifier = Modifier) {
@@ -55,9 +58,13 @@ fun SectionWindow(modifier: Modifier = Modifier) {
         }
         val catalog = SectionStore.catalog
         val minMag = SectionStore.minMag
-        val points = remember(s, catalog, minMag) {
+        val cursor = SectionStore.cursorMillis
+        val inSlice = remember(s, catalog, minMag) {
             SectionMath.select(s, catalog.lats, catalog.lons, catalog.depths)
                 .filter { catalog.quakes[it.index].mag >= minMag }
+        }
+        val points = remember(inSlice, cursor) {
+            if (cursor == Long.MAX_VALUE) inSlice else inSlice.filter { catalog.quakes[it.index].timeMillis <= cursor }
         }
         val fit = remember(points) { SectionMath.fitDip(points) }
         val lengthKm = remember(s) { SectionMath.lengthKm(s) }
@@ -67,7 +74,9 @@ fun SectionWindow(modifier: Modifier = Modifier) {
         Text(s.name, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         Text(
             "${fmtInt(lengthKm)} km long, quakes within ${fmtInt(s.halfWidthKm)} km of the line, " +
-                "M${fmt1(minMag)} and larger. Distance and depth share one scale.",
+                "M${fmt1(minMag)} and larger" +
+                (if (cursor == Long.MAX_VALUE) "" else ", up to ${yearOf(cursor)}") +
+                ". Distance and depth share one scale.",
             fontSize = 15.sp,
         )
 
@@ -162,3 +171,5 @@ private fun Stat(value: String, label: String) {
 }
 
 private fun fmtInt(v: Double): String = String.format(Locale.US, "%,d", v.roundToInt())
+
+private fun yearOf(millis: Long): Int = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).year

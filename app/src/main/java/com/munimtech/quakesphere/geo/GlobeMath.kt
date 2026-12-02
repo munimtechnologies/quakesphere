@@ -64,6 +64,14 @@ object GlobeMath {
     /** Marker radius (in globe-radius units) for magnitude [mag]: ~1.5x per magnitude unit, never invisible. */
     fun markerRadiusFraction(mag: Double): Double = (0.0085 * 1.5.pow(mag - 6.0)).coerceIn(0.0035, 0.04)
 
+    /**
+     * Where the floating label of a selected quake goes, in globe-radius units: on the line from the centre
+     * through the quake's epicentre, just outside the surface, so it never hides inside the wireframe and
+     * points at the quake below it.
+     */
+    fun labelPosition(latDeg: Double, lonDeg: Double, globeRadius: Double, lift: Double = 0.16): DoubleArray =
+        position(latDeg, lonDeg, 0.0, globeRadius * (1.0 + lift), 1.0)
+
     /** Shortest signed angle from [from] to [to], in (-PI, PI]. */
     fun shortestDelta(from: Double, to: Double): Double {
         var d = (to - from) % (2 * PI)

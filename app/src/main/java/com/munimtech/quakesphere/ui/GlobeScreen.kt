@@ -2,6 +2,7 @@
 package com.munimtech.quakesphere.ui
 
 import android.util.Log
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -24,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.munimtech.quakesphere.app.DebugBus
 import com.munimtech.quakesphere.app.DebugCommand
+import com.munimtech.quakesphere.audio.ReplayCues
 import com.munimtech.quakesphere.data.Quake
 import com.munimtech.quakesphere.data.QuakeRepository
 import com.munimtech.quakesphere.geo.CrossSection
@@ -42,6 +45,8 @@ import com.pico.spatial.ui.design.windows.Subwindow
 import com.pico.spatial.ui.design.windows.Toolbar
 import com.pico.spatial.ui.design.windows.ToolbarDefaults
 import com.pico.spatial.ui.foundation.content.SpatialView
+import com.pico.spatial.ui.foundation.content.attachmentPanelComponent
+import com.pico.spatial.ui.foundation.content.panelSize
 import com.pico.spatial.ui.foundation.gesture.TargetEntity
 import com.pico.spatial.ui.foundation.gesture.detectSpatialDragGesture
 import com.pico.spatial.ui.foundation.gesture.detectSpatialScaleGesture
@@ -51,6 +56,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -58,11 +64,13 @@ import kotlinx.coroutines.launch
 
 private val DATE_FMT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm 'UTC'", Locale.US).withZone(ZoneOffset.UTC)
+private val SHORT_DATE_FMT: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US).withZone(ZoneOffset.UTC)
 
 /**
- * The globe volume: the 3D scene (SpatialView), a side Subwindow with the selected quake and the controls,
- * and a bottom Toolbar with the time replay and the live feed. Cross-sections open in their own window
- * (SectionWindow), which the user can place anywhere next to the globe.
+ * The globe volume: the 3D scene (SpatialView) with a floating label on the selected quake, a side Subwindow
+ * with the quake card and the controls, and a bottom Toolbar with the time replay and the live feed.
+ * Cross-sections open in their own window (SectionWindow), which the user can place next to the globe.
  */
 @Composable
 fun GlobeScreen(modifier: Modifier = Modifier) {
@@ -72,6 +80,9 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
     val state = remember { AppState(catalog) }
     val scene = remember { GlobeScene() }
     val scope = rememberCoroutineScope()
+
+    // The floating label: a small 2D panel that the scene hangs above the selected quake, facing the viewer.
+    val labelPanel = attachmentPanelComponent(size = panelSize(380.dp, 132.dp)) { QuakeLabel(state.selected) }
 
     val showSection: (CrossSection) -> Unit = { s ->
         SectionStore.section = s
@@ -98,7 +109,7 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
         if (s != null) state.faceSection(s)
     }
 
-    // Animation and filtering loop (main thread; entities are main-thread objects).
+    // Animation, filtering and replay-sound loop (main thread; entities are main-thread objects).
     LaunchedEffect(scene) {
         var last = System.nanoTime()
         var lastMin = -1f
@@ -106,6 +117,9 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
         var lastLiveMin = -1f
         var lastLiveMode = false
         var lastVersion = -1
+        var cueCursor = Long.MIN_VALUE
+        var pushedCursor = Long.MIN_VALUE
+        val pushStep = ((catalog.endMillis - catalog.startMillis) / 180L).coerceAtLeast(1L)
         while (isActive) {
             delay(33)
             val now = System.nanoTime()
@@ -132,9 +146,27 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
                     lastCursor = c
                     state.visibleCount = scene.visibleCatalogCount()
                 }
-            } else if (state.liveMinMag != lastLiveMin) {
-                scene.applyLiveFilter(state.liveMinMag.toDouble())
-                lastLiveMin = state.liveMinMag
+                // Replay sound: every M7+ quake the cursor passed this frame rings from its own place.
+                if (state.playing && state.soundOn && cueCursor != Long.MIN_VALUE) {
+                    val passed = ReplayCues.between(catalog.times, cueCursor, c)
+                    for (i in ReplayCues.audible(passed, catalog.mags, state.minMag.toDouble())) {
+                        scene.playQuake(catalog.quakes[i])
+                    }
+                }
+                cueCursor = if (state.playing) c else Long.MIN_VALUE
+                // The cross-section window fills in with the replay (about 4 updates a second, not 30).
+                if (abs(c - pushedCursor) >= pushStep || (c >= catalog.endMillis && pushedCursor != c)) {
+                    SectionStore.cursorMillis = if (c >= catalog.endMillis) Long.MAX_VALUE else c
+                    pushedCursor = c
+                }
+            } else {
+                if (state.liveMinMag != lastLiveMin) {
+                    scene.applyLiveFilter(state.liveMinMag.toDouble())
+                    lastLiveMin = state.liveMinMag
+                }
+                if (SectionStore.cursorMillis != Long.MAX_VALUE) SectionStore.cursorMillis = Long.MAX_VALUE
+                pushedCursor = Long.MIN_VALUE
+                cueCursor = Long.MIN_VALUE
             }
         }
     }
@@ -173,6 +205,8 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
                 },
             initial = { content, _ ->
                 scene.setCatalog(catalog.quakes)
+                scene.attachLabel(labelPanel)
+                scene.loadSound(context)
                 content.addEntity(scene.root)
                 content.addEntity(scene.pedestal)
             },
@@ -217,6 +251,26 @@ private fun onQuakeTapped(q: Quake, state: AppState, scene: GlobeScene, showSect
         state.cutFirst = q
     } else {
         showSection(SectionMath.through("Your cut", LatLon(first.lat, first.lon), LatLon(q.lat, q.lon)))
+    }
+}
+
+/** The floating label's content: magnitude, depth (in its depth colour), place and date. */
+@Composable
+private fun QuakeLabel(q: Quake?) {
+    if (q == null) return
+    val c = DepthClass.of(q.depthKm)
+    Column(
+        modifier = Modifier
+            .background(Color(0.04f, 0.07f, 0.12f, 0.82f), RoundedCornerShape(18.dp))
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("M${fmt1(q.mag.toFloat())}", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("${q.depthKm.toInt()} km deep", fontSize = 18.sp, color = Color(c.r, c.g, c.b))
+        }
+        Text(shorten(q.place.ifEmpty { "Unnamed region" }, 38), fontSize = 15.sp, color = Color.White)
+        Text(SHORT_DATE_FMT.format(Instant.ofEpochMilli(q.timeMillis)), fontSize = 13.sp, color = Color(0.75f, 0.8f, 0.88f, 1f))
     }
 }
 
@@ -294,6 +348,10 @@ private fun SidePanel(state: AppState, scene: GlobeScene, showSection: (CrossSec
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Switch(checked = state.autoSpin, onCheckedChange = { state.autoSpin = it })
             Text("Slow spin", fontSize = 15.sp)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Switch(checked = state.soundOn, onCheckedChange = { state.soundOn = it })
+            Text("Replay sound: M7+ quakes ring from where they struck, deeper = lower", fontSize = 15.sp)
         }
 
         HorizontalDivider()
@@ -394,8 +452,12 @@ private fun runCommand(
         }
         "stretch" -> c.arg.toFloatOrNull()?.let { state.exaggeration = it.coerceIn(1f, 5f) }
         "spin" -> state.autoSpin = c.arg != "off"
+        "sound" -> state.soundOn = c.arg != "off"
         "clear" -> { state.selected = null; scene.clearSelection() }
     }
 }
 
 internal fun fmt1(v: Float): String = String.format(Locale.US, "%.1f", v)
+
+/** Cuts [s] to at most [max] characters, ending with an ellipsis when it had to cut. */
+internal fun shorten(s: String, max: Int): String = if (s.length <= max) s else s.take(max - 1).trimEnd() + "…"
