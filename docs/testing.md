@@ -29,9 +29,11 @@ A globe volume opens with a side window on its left and a toolbar under it. *(un
 4. Press **Take the 100-second tour** in the side window. It runs by itself through 8 stops; Back, Next
    and End work at any time, and tapping a quake ends it.
 5. At the tour's Tonga stop (or press **Tonga-Fiji** under "Slice through a sinking plate"), a second
-   window opens with the cross-section. On the globe, the slice is outlined in white and **the quakes
-   inside it grow**, so the sinking plate shows as a tilted sheet in 3D. The section window shows the same
-   quakes side-on at true scale, with the plate's measured dip.
+   window opens with the cross-section. On the globe, the slice is outlined in white, **the quakes
+   inside it grow and all other quakes fade to faint ghosts**, so the sinking plate shows alone as a
+   tilted sheet in 3D. The section window shows the same quakes side-on at true scale, with the plate's
+   measured dip. Closing the slice brings every quake back to full strength. *(unverified: if the SDK
+   does not accept the material swap, the other quakes simply stay as they are.)*
 6. Press **Replay 2000 to now** on the toolbar: 26 years in 45 seconds. Each M7+ quake rings from its own
    place on the globe; deeper quakes sound lower. With a slice open, the section fills in as the replay runs.
 7. Switch on **Draw my own slice** and tap two quakes to cut anywhere. **Turn the slice 30°** rotates it.
@@ -46,7 +48,7 @@ receiver declared in the manifest, so without it the commands are silently dropp
     A="adb shell am broadcast -p com.munimtech.quakesphere -a com.munimtech.quakesphere.DEBUG"
     $A --es cmd tour                          # start the guided tour
     $A --es cmd tour --es arg next            # next stop (back, stop also work)
-    $A --es cmd section --es arg Tonga-Fiji   # open a preset slice; its quakes grow on the globe
+    $A --es cmd section --es arg Tonga-Fiji   # open a preset slice; its quakes grow, the rest fade
     $A --es cmd largest                       # select and turn to the largest quake
     $A --es cmd deepest
     $A --es cmd stretch --es arg 1            # true-scale depth (1 to 5)

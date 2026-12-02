@@ -17,8 +17,8 @@ android {
         applicationId = "com.munimtech.quakesphere"
         minSdk = 35
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.6.0"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -34,7 +34,11 @@ android {
     }
     kotlinOptions { jvmTarget = "11" }
     buildFeatures { compose = true }
-    testOptions { unitTests.isReturnDefaultValues = true }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        // The unit tests are small; a capped test JVM lets the whole build fit in a 2.5 GB CI container.
+        unitTests.all { it.maxHeapSize = "384m" }
+    }
 }
 
 // Spatial UI ships its own replacements for these Compose artifacts (same as PICO's public samples).

@@ -8,7 +8,7 @@
 #   OVERLAY    folder holding the changed files at their repo paths (default /work)
 set -u
 BASE_REPO=${BASE_REPO:-munimtechnologies/quakesphere}
-BASE_SHA=${BASE_SHA:-f6fd4287cdd9be90dc7719b2cbbba7ae94f2d3be}
+BASE_SHA=${BASE_SHA:-0495f38fcfcb39508cf7c40cac410af824a9580e}
 OVERLAY=${OVERLAY:-/work}
 OUT=${OUT:-/out}
 mkdir -p "$OUT"
@@ -50,6 +50,19 @@ fi
 done | tee -a "$REPORT"
 cp -r "$OVERLAY/." /tmp/base/
 echo "OVERLAY rc=$?" | tee -a "$REPORT"
+
+# Fit Gradle to the container. The repo's gradle.properties asks for a 1.5 GB heap, which is right for a
+# desktop but can push a small CI box (2.5 GB) into the OOM killer. Read the cgroup limit and shrink the heap
+# and worker count when the box is small. Only the build copy is changed, never the repo.
+LIMIT_B=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || cat /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null || echo max)
+case "$LIMIT_B" in ''|max|*[!0-9]*) LIMIT_MB=0 ;; *) LIMIT_MB=$((LIMIT_B / 1048576)) ;; esac
+if [ "$LIMIT_MB" -gt 0 ] && [ "$LIMIT_MB" -lt 2900 ]; then
+  sed -i 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx1152m -XX:MaxMetaspaceSize=384m -XX:ReservedCodeCacheSize=128m -Dfile.encoding=UTF-8/; s/^org.gradle.workers.max=.*/org.gradle.workers.max=1/' /tmp/base/gradle.properties
+  echo "MEMORY limit=${LIMIT_MB}MB: gradle heap 1152m, 1 worker" | tee -a "$REPORT"
+else
+  echo "MEMORY limit=${LIMIT_MB}MB (0 = none found): gradle.properties unchanged" | tee -a "$REPORT"
+fi
+export GRADLE_OPTS="-Xmx128m -Xss1m"
 
 # Hand over to the normal build; it writes steps.txt, test results, the APK and the API dump to $OUT.
 sed 's/\r$//' /tmp/base/ci/build-headless.sh > /tmp/build-headless.sh

@@ -4,11 +4,11 @@ A PICO OS 6 spatial app (Kotlin, PICO Spatial SDK 6.3.4) that puts every magnitu
 2000 inside a see-through Earth on your desk, each at its real depth. Seen in 3D, the deep quakes no longer
 look like scattered dots. They line up into tilted sheets: the plates sinking under Japan, Tonga, the Andes
 and Indonesia, down to the 660 km boundary where earthquakes stop. Slice through any of them: the quakes in
-the slice grow on the globe, and a second window shows the sinking plate side-on, at true scale, with its
-measured dip. Replay 26 years in 45 seconds and every great quake rings from the spot where it struck,
-lower the deeper it was.
+the slice grow on the globe while every other quake fades to a ghost, and a second window shows the sinking
+plate side-on, at true scale, with its measured dip. Replay 26 years in 45 seconds and every great quake
+rings from the spot where it struck, lower the deeper it was.
 
-Status: **v0.5, work in progress.** All SDK calls were checked against PICO's API reference (6.2.8 and
+Status: **v0.6, work in progress.** All SDK calls were checked against PICO's API reference (6.2.8 and
 6.3.4) and PICO's Apache-2.0 sample apps. A headless build and unit-test run is queued. The app has
 **not yet compiled or run on the PICO Emulator or a headset**. This README will say so when it has.
 
@@ -31,13 +31,13 @@ Status: **v0.5, work in progress.** All SDK calls were checked against PICO's AP
   slide to turn the Earth. Pinch with two hands to resize the globe.
 - **Cross-section window** (a second WindowContainer). Pick a sinking plate (Tonga-Fiji, Japan-Kurils,
   Andes, Indonesia, Hindu Kush), slice through the quake you selected, or switch on "Draw my own slice"
-  and tap two quakes. The cut is outlined on the globe and **the quakes inside it are drawn 1.8x larger**,
-  so the slab stands out in 3D from any angle, not only in the side-on plot. The section window plots
-  every quake within 150 km of the line by distance and depth on **one shared scale**, so the angle you
-  see is the real angle. It fits a line through the quakes deeper than 70 km and reports the plate's
-  average dip and direction (for example "towards the west"). Selecting a quake on the globe rings it in
-  the section. During a replay the section fills in with time, so you watch the plate's outline appear
-  quake by quake.
+  and tap two quakes. The cut is outlined on the globe, **the quakes inside it are drawn 1.8x larger and
+  every quake outside it fades to 14% opacity**, so the slab stands alone in 3D from any angle, with the
+  rest of the world still faintly there for context. The section window plots every quake within 150 km
+  of the line by distance and depth on **one shared scale**, so the angle you see is the real angle. It
+  fits a line through the quakes deeper than 70 km and reports the plate's average dip and direction (for
+  example "towards the west"). Selecting a quake on the globe rings it in the section. During a replay
+  the section fills in with time, so you watch the plate's outline appear quake by quake.
 - **Spatial sound.** During the replay each M7+ quake plays a short tone from its own position on the
   globe. Pitch falls with depth (eight steps over two and a half octaves, 0 to 700 km), so a burst of
   deep quakes under Tonga sounds different from a shallow sequence off Japan. The tones are synthesised
@@ -52,7 +52,8 @@ Status: **v0.5, work in progress.** All SDK calls were checked against PICO's AP
     ci/build-headless.sh        # SRC=<repo> OUT=<dir>: installs SDK + Gradle 8.10.2, fetches the
                                 # USGS catalogue into app/src/main/assets, runs unit tests, builds the APK
     ci/overlay-build.sh         # BASE_SHA=<commit> OVERLAY=<dir>: the same, on this repo at a commit
-                                # plus a folder of changed files (see docs/agentic-workflow.md)
+                                # plus a folder of changed files (see docs/agentic-workflow.md); in a
+                                # container under 2.9 GB it shrinks Gradle's heap to 1152 MB, 1 worker
 
 or with a local Android SDK and Gradle 8.10.2+: `gradle :app:testDebugUnitTest :app:assembleDebug`.
 The PICO Spatial SDK resolves from PICO's public Maven repository
@@ -94,6 +95,10 @@ code. No human has written or reviewed the code yet. The full process, including
 
 ## Changelog
 
+- **0.6.0** (2026-12-02): with a slice open, every quake outside it fades to a faint ghost (same depth
+  colour, 14% opacity) by swapping the marker's material in place (`ModelComponent.materials[0]`); if the
+  swap is not supported the app falls back to the 0.5 look. Overlay builds fit Gradle to small CI
+  containers; the unit-test JVM is capped at 384 MB; version 0.6.0.
 - **0.5.0** (2026-12-02): the quakes inside an open slice are drawn 1.8x larger on the globe (preset
   slices, your own cuts and the tour's slice stops), with a unit-tested selection mask shared with the
   section plot; testing instructions for judges (docs/testing.md); debug broadcasts now name the package

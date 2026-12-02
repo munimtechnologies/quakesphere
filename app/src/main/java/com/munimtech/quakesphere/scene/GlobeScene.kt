@@ -17,6 +17,7 @@ import com.pico.spatial.core.ecs.HoverEffectComponent
 import com.pico.spatial.core.ecs.InteractableComponent
 import com.pico.spatial.core.ecs.LookAtComponent
 import com.pico.spatial.core.ecs.LookAtForwardDirection
+import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.ecs.ModelEntity
 import com.pico.spatial.core.ecs.ObjectAudioComponent
 import com.pico.spatial.core.ecs.TransformComponent
@@ -38,8 +39,8 @@ import kotlin.math.roundToInt
  * one glowing marker per earthquake at its true (or exaggerated) depth, a selection halo with a floating
  * label, the outline of the current cross-section cut, a small pool of positional sound emitters for the
  * replay, and a pedestal the user grabs to turn the globe. While a cut is open, the quakes inside it are
- * drawn larger, so the sinking plate stands out on the globe itself and not only in the section window.
- * Every method must run on the main thread.
+ * drawn larger and every quake outside it fades to a faint ghost, so the sinking plate stands out on the
+ * globe itself and not only in the section window. Every method must run on the main thread.
  */
 class GlobeScene {
     companion object {
@@ -58,6 +59,9 @@ class GlobeScene {
 
         /** Size of a marker inside the open cut, relative to its normal size. */
         private const val CUT_HIGHLIGHT = 1.8f
+
+        /** Opacity of a marker outside the open cut: still there for context, but out of the way. */
+        private const val CUT_GHOST_OPACITY = 0.14f
 
         /** Sound emitters reused round-robin; more than enough for the replay's at most 3 tones per frame. */
         private const val SOUND_POOL = 8
@@ -78,6 +82,10 @@ class GlobeScene {
     private val shapeCache = HashMap<Int, ShapeResource>()
     private val physics = PhysicsMaterialResource()
     private val depthMaterials = HashMap<DepthClass, PhysicallyBasedMaterial>()
+    private val ghostMaterials = HashMap<DepthClass, PhysicallyBasedMaterial>()
+
+    /** False once swapping a marker's material has failed; the cut then only enlarges, as in v0.5. */
+    private var ghostsWork = true
 
     private val shell: ModelEntity
     private val shell660: ModelEntity
@@ -97,11 +105,13 @@ class GlobeScene {
     private val catalogMarkers = ArrayList<ModelEntity>()
     private var catalogShown = BooleanArray(0)
     private var catalogInCut = BooleanArray(0)
+    private var catalogGhost = BooleanArray(0)
 
     private var live: List<Quake> = emptyList()
     private val liveMarkers = ArrayList<ModelEntity>()
     private var liveShown = BooleanArray(0)
     private var liveInCut = BooleanArray(0)
+    private var liveGhost = BooleanArray(0)
 
     private val cutDots = ArrayList<ModelEntity>()
     private var cut: CrossSection? = null
@@ -190,7 +200,11 @@ class GlobeScene {
         quakes.forEachIndexed { i, q -> catalogMarkers += makeMarker(q, CATALOG_PREFIX + i, catalogRoot) }
         catalogShown = BooleanArray(quakes.size) { true }
         catalogInCut = cutMask(quakes)
-        if (cut != null) placeMarkers()
+        catalogGhost = BooleanArray(quakes.size)
+        if (cut != null) {
+            placeMarkers()
+            applyGhosts()
+        }
         version++
     }
 
@@ -201,7 +215,11 @@ class GlobeScene {
         quakes.forEachIndexed { i, q -> liveMarkers += makeMarker(q, LIVE_PREFIX + i, liveRoot) }
         liveShown = BooleanArray(quakes.size) { true }
         liveInCut = cutMask(quakes)
-        if (cut != null) placeMarkers()
+        liveGhost = BooleanArray(quakes.size)
+        if (cut != null) {
+            placeMarkers()
+            applyGhosts()
+        }
         version++
     }
 
@@ -229,6 +247,18 @@ class GlobeScene {
                 setEmissiveColor(Color4(c.r * 0.8f, c.g * 0.8f, c.b * 0.8f, 1f))
                 setRoughness(0.4f)
                 setMetallic(0f)
+            }
+        }
+
+    /** The same depth colour, faded: for quakes outside the open cut. */
+    private fun ghostFor(c: DepthClass): PhysicallyBasedMaterial =
+        ghostMaterials.getOrPut(c) {
+            PhysicallyBasedMaterial.create(BlendingMode.FADE).apply {
+                setBaseColor(Color4(c.r, c.g, c.b, 1f))
+                setEmissiveColor(Color4(c.r * 0.5f, c.g * 0.5f, c.b * 0.5f, 1f))
+                setRoughness(0.6f)
+                setMetallic(0f)
+                setOpacity(CUT_GHOST_OPACITY)
             }
         }
 
@@ -382,9 +412,52 @@ class GlobeScene {
             DoubleArray(quakes.size) { quakes[it].lon },
         )
 
+    /**
+     * Fades every marker outside the open cut and restores the rest (all markers when no cut is open).
+     * Only markers whose state changes are touched, so opening the same cut twice costs nothing.
+     */
+    private fun applyGhosts() {
+        if (!ghostsWork) return
+        val open = cut != null
+        for (i in catalog.indices) {
+            val want = open && !(i < catalogInCut.size && catalogInCut[i])
+            if (want != catalogGhost[i]) {
+                if (!setLook(catalogMarkers[i], catalog[i], want)) return
+                catalogGhost[i] = want
+            }
+        }
+        for (i in live.indices) {
+            val want = open && !(i < liveInCut.size && liveInCut[i])
+            if (want != liveGhost[i]) {
+                if (!setLook(liveMarkers[i], live[i], want)) return
+                liveGhost[i] = want
+            }
+        }
+    }
+
+    /** Swaps a marker between its normal and faded material; false (and ghosts off for good) on failure. */
+    private fun setLook(e: ModelEntity, q: Quake, ghost: Boolean): Boolean {
+        val c = DepthClass.of(q.depthKm)
+        return try {
+            val model = e.components[ModelComponent::class.java]
+            if (model == null || model.materials.size == 0) {
+                Log.w(TAG, "marker has no model materials; cut ghosts off")
+                ghostsWork = false
+                false
+            } else {
+                model.materials[0] = if (ghost) ghostFor(c) else materialFor(c)
+                true
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not swap a marker material; cut ghosts off", t)
+            ghostsWork = false
+            false
+        }
+    }
+
     // ---------------------------------------------------------------- cross-section cut
 
-    /** Outlines [s] on the globe and enlarges the quakes inside it (or undoes both when null). */
+    /** Outlines [s] on the globe, enlarges the quakes inside it and fades the rest (or undoes all when null). */
     fun setCut(s: CrossSection?) {
         cut = s
         cutRoot.enabled = s != null
@@ -392,6 +465,7 @@ class GlobeScene {
         liveInCut = cutMask(live)
         layoutCut()
         placeMarkers()
+        applyGhosts()
         selected?.let { showHalo(it) }
     }
 
