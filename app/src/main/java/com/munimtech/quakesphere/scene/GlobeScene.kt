@@ -30,17 +30,23 @@ import com.pico.spatial.core.ecs.resource.PolygonFillMode
 import com.pico.spatial.core.ecs.resource.ShapeResource
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.Quat
+import com.pico.spatial.core.math.Transform
 import com.pico.spatial.core.math.Vector3
 import java.io.File
 import kotlin.math.roundToInt
 
 /**
  * The 3D content of the volume: a wireframe Earth, a faint shell at the 660 km boundary,
- * one glowing marker per earthquake at its true (or exaggerated) depth, a selection halo with a floating
+ * one glowing dot per earthquake at its true (or exaggerated) depth, a selection halo with a floating
  * label, the outline of the current cross-section cut, a small pool of positional sound emitters for the
  * replay, and a pedestal the user grabs to turn the globe. While a cut is open, the quakes inside it are
  * drawn larger and every quake outside it fades to a faint ghost, so the sinking plate stands out on the
  * globe itself and not only in the section window. Every method must run on the main thread.
+ *
+ * Two ways to draw the dots (see [RenderPlan]): GPU instances, a few batches for thousands of dots, with a
+ * small pool of invisible tap targets on the largest dots on show (the default from v0.7); or one entity per
+ * quake, each with its own collider (v0.6 and earlier). If instancing fails at runtime the scene falls back to
+ * entities by itself; `adb ... --es cmd render --es arg entities|instanced` switches by hand for comparison.
  */
 class GlobeScene {
     companion object {
@@ -52,9 +58,17 @@ class GlobeScene {
         private const val CATALOG_PREFIX = "q:"
         private const val LIVE_PREFIX = "l:"
 
+        /** Draw the dots as GPU instances; false = one entity per quake, as up to v0.6. */
+        const val PREFER_INSTANCED = true
+
+        /** Radius of the shared unit dot mesh (1 mm); every instance is scaled up from it. */
+        private const val UNIT_R = 0.001f
+
         /** Dots used to outline a cut: along the surface, along 700 km depth, and down each end. */
         private const val CUT_ARC_DOTS = 36
         private const val CUT_POST_DOTS = 10
+        private const val CUT_DOTS = 2 * CUT_ARC_DOTS + 2 * CUT_POST_DOTS
+        private const val CUT_DOT_R = 0.0022f
         private const val CUT_FLOOR_KM = 700.0
 
         /** Size of a marker inside the open cut, relative to its normal size. */
@@ -65,6 +79,11 @@ class GlobeScene {
 
         /** Sound emitters reused round-robin; more than enough for the replay's at most 3 tones per frame. */
         private const val SOUND_POOL = 8
+
+        /** Tap targets are re-aimed at most this often (the replay changes what is on show every frame). */
+        private const val PICK_REFRESH_NS = 400_000_000L
+
+        private val NO_TURN = Quat(0f, 0f, 0f, 1f)
 
         fun isMarker(e: Entity): Boolean {
             val n = e.getName()
@@ -77,15 +96,21 @@ class GlobeScene {
     private val catalogRoot = Entity().apply { setName("catalog-root") }
     private val liveRoot = Entity().apply { setName("live-root") }
     private val cutRoot = Entity().apply { setName("cut-root") }
+    private val pickRoot = Entity().apply { setName("pick-root") }
 
     private val meshCache = HashMap<Int, MeshResource>()
     private val shapeCache = HashMap<Int, ShapeResource>()
     private val physics = PhysicsMaterialResource()
     private val depthMaterials = HashMap<DepthClass, PhysicallyBasedMaterial>()
     private val ghostMaterials = HashMap<DepthClass, PhysicallyBasedMaterial>()
+    private var unitMeshOrNull: MeshResource? = null
 
-    /** False once swapping a marker's material has failed; the cut then only enlarges, as in v0.5. */
+    /** False once swapping a marker's material has failed (entity mode); the cut then only enlarges, as in v0.5. */
     private var ghostsWork = true
+
+    /** True while the dots are drawn as GPU instances. */
+    var instanced = PREFER_INSTANCED
+        private set
 
     private val shell: ModelEntity
     private val shell660: ModelEntity
@@ -101,20 +126,20 @@ class GlobeScene {
     private var nextEmitter = 0
     private var soundReady = false
 
-    private var catalog: List<Quake> = emptyList()
-    private val catalogMarkers = ArrayList<ModelEntity>()
-    private var catalogShown = BooleanArray(0)
-    private var catalogInCut = BooleanArray(0)
-    private var catalogGhost = BooleanArray(0)
+    private val catalogSet = MarkerSet(CATALOG_PREFIX, catalogRoot, "catalog")
+    private val liveSet = MarkerSet(LIVE_PREFIX, liveRoot, "live")
+    private val sets = listOf(catalogSet, liveSet)
+    private var liveMode = false
 
-    private var live: List<Quake> = emptyList()
-    private val liveMarkers = ArrayList<ModelEntity>()
-    private var liveShown = BooleanArray(0)
-    private var liveInCut = BooleanArray(0)
-    private var liveGhost = BooleanArray(0)
-
+    private val cutMaterial: PhysicallyBasedMaterial
     private val cutDots = ArrayList<ModelEntity>()
+    private var cutLayer: InstancedDots? = null
     private var cut: CrossSection? = null
+
+    private val pickers = ArrayList<Entity>()
+    private val pickerKeys = ArrayList<Int>()
+    private var pickDirty = false
+    private var lastPickNs = 0L
 
     private var exaggeration = 3.0
     private var globeScale = 1f
@@ -132,6 +157,7 @@ class GlobeScene {
         root.addChild(catalogRoot)
         root.addChild(liveRoot)
         root.addChild(cutRoot)
+        root.addChild(pickRoot)
         liveRoot.enabled = false
         cutRoot.enabled = false
 
@@ -158,17 +184,10 @@ class GlobeScene {
             emitters += e
         }
 
-        val cutMesh = MeshResource.createSphere(0.0022f)
-        val cutMaterial = PhysicallyBasedMaterial.create(BlendingMode.FADE).apply {
+        cutMaterial = PhysicallyBasedMaterial.create(BlendingMode.FADE).apply {
             setBaseColor(Color4(1f, 1f, 1f, 1f))
             setEmissiveColor(Color4(0.9f, 0.9f, 0.9f, 1f))
             setOpacity(0.85f)
-        }
-        repeat(2 * CUT_ARC_DOTS + 2 * CUT_POST_DOTS) { i ->
-            val d = ModelEntity(cutMesh, cutMaterial)
-            d.setName("cut:$i")
-            cutRoot.addChild(d)
-            cutDots += d
         }
 
         val stand = PhysicallyBasedMaterial.create().apply {
@@ -191,53 +210,221 @@ class GlobeScene {
         applyExaggeration(exaggeration)
     }
 
+    // ---------------------------------------------------------------- the two sets of dots
+
+    /**
+     * The dots of one catalogue (the 2000-2026 catalogue or the live week): what is on show, what lies inside
+     * the open cut, and how each dot is drawn right now.
+     */
+    private inner class MarkerSet(val prefix: String, val parent: Entity, val kind: String) {
+        var quakes: List<Quake> = emptyList()
+        var mags = DoubleArray(0)
+        var shown = BooleanArray(0)
+        var inCut = BooleanArray(0)
+
+        /** Entity mode: one entity per dot, and whether it currently wears the faded material. */
+        val entities = ArrayList<ModelEntity>()
+        var ghost = BooleanArray(0)
+
+        /** Instanced mode: the batch (group key) holding each dot, -1 when it is not on show. */
+        var slot = IntArray(0)
+        val groups = HashMap<Int, InstancedDots>()
+
+        fun id(i: Int): String = prefix + i
+
+        fun load(list: List<Quake>) {
+            quakes = list
+            mags = DoubleArray(list.size) { list[it].mag }
+            shown = BooleanArray(list.size) { true }
+            inCut = cutMask(list)
+            ghost = BooleanArray(list.size)
+            slot = IntArray(list.size) { -1 }
+        }
+
+        fun scaleOf(i: Int): Float = if (i < inCut.size && inCut[i]) CUT_HIGHLIGHT else 1f
+
+        fun wantsGhost(i: Int): Boolean = cut != null && !(i < inCut.size && inCut[i])
+
+        /** Removes whatever currently draws these dots (entities and batches). */
+        fun teardown() {
+            entities.forEach { it.destroy() }
+            entities.clear()
+            groups.values.forEach {
+                try {
+                    it.clear()
+                } catch (t: Throwable) {
+                    // A broken batch (instancing unsupported) is hidden and left alone.
+                    it.entity.enabled = false
+                }
+            }
+            ghost = BooleanArray(quakes.size)
+            slot = IntArray(quakes.size) { -1 }
+        }
+
+        fun buildEntities() {
+            quakes.forEachIndexed { i, q ->
+                val e = makeMarker(q, id(i), parent)
+                e.enabled = shown[i]
+                entities += e
+            }
+            placeAll()
+        }
+
+        fun buildInstanced() {
+            for (i in quakes.indices) sync(i, force = true)
+        }
+
+        /** Shows exactly the dots for which [vis] is true; true if anything changed. */
+        fun applyVisibility(vis: (Quake) -> Boolean): Boolean {
+            var changed = false
+            for (i in quakes.indices) {
+                val v = vis(quakes[i])
+                if (v != shown[i]) {
+                    shown[i] = v
+                    changed = true
+                    if (instanced) sync(i, force = false) else if (i < entities.size) entities[i].enabled = v
+                }
+            }
+            return changed
+        }
+
+        /** Re-places every dot (new depth stretch or new cut) and refreshes the faded look. */
+        fun placeAll() {
+            if (instanced) {
+                for (i in quakes.indices) sync(i, force = true)
+                return
+            }
+            for (i in entities.indices) place(entities[i], markerPosition(quakes[i]), scale = scaleOf(i))
+            applyGhostsEntityMode()
+        }
+
+        /** Instanced mode: moves dot [i] into the batch it belongs to now, or out of all batches when hidden. */
+        fun sync(i: Int, force: Boolean) {
+            val q = quakes[i]
+            val want = if (shown[i]) RenderPlan.groupKey(DepthClass.of(q.depthKm).ordinal, wantsGhost(i)) else -1
+            val have = slot[i]
+            if (want == have && !force) return
+            if (have >= 0 && have != want) groups[have]?.remove(id(i))
+            if (want >= 0) groupFor(want).put(id(i), dotTransform(q, scaleOf(i)))
+            slot[i] = want
+        }
+
+        private fun groupFor(key: Int): InstancedDots = groups.getOrPut(key) {
+            val c = DepthClass.entries[RenderPlan.depthClassOf(key)]
+            val look = if (RenderPlan.isGhost(key)) ghostFor(c) else materialFor(c)
+            InstancedDots("dots-$kind-$key", unitMesh(), look, parent)
+        }
+
+        /** Entity mode: fades every dot outside the open cut by swapping its material (only the ones that change). */
+        fun applyGhostsEntityMode() {
+            if (!ghostsWork) return
+            for (i in entities.indices) {
+                val want = wantsGhost(i)
+                if (want != ghost[i]) {
+                    if (!setLook(entities[i], quakes[i], want)) return
+                    ghost[i] = want
+                }
+            }
+        }
+
+        fun batches(): Int = groups.values.count { it.size > 0 }
+    }
+
+    private fun unitMesh(): MeshResource =
+        unitMeshOrNull ?: MeshResource.createSphere(UNIT_R).also { unitMeshOrNull = it }
+
+    /**
+     * Rebuilds how the dots of [only] (or of both sets) are drawn, in the current mode. If instancing fails,
+     * every set falls back to one entity per dot, for good.
+     */
+    private fun rebuild(only: MarkerSet?) {
+        val targets = if (only == null) sets else listOf(only)
+        if (instanced) {
+            try {
+                for (s in targets) {
+                    s.teardown()
+                    s.buildInstanced()
+                }
+                pickDirty = true
+                return
+            } catch (t: Throwable) {
+                Log.w(TAG, "GPU instancing unavailable; drawing one entity per quake", t)
+                instanced = false
+                hidePickers()
+                for (s in sets) s.teardown()
+                for (s in sets) s.buildEntities()
+                layoutCut()
+                return
+            }
+        }
+        for (s in targets) {
+            s.teardown()
+            s.buildEntities()
+        }
+    }
+
+    /** Switches between GPU instances and one entity per quake (debug command `render`). Returns the mode now in use. */
+    fun setInstanced(on: Boolean): Boolean {
+        if (on == instanced) return instanced
+        for (s in sets) s.teardown()
+        instanced = on
+        if (!on) hidePickers()
+        rebuild(null)
+        layoutCut()
+        selected?.let { showHalo(it) }
+        version++
+        Log.i(TAG, "render mode: ${renderSummary()}")
+        return instanced
+    }
+
+    /** One line on how the scene is drawn now, for the side panel and the test log. */
+    fun renderSummary(): String {
+        val shown = (if (liveMode) liveSet else catalogSet).shown.count { it }
+        return if (instanced) {
+            val batches = sets.sumOf { it.batches() } + if ((cutLayer?.size ?: 0) > 0) 1 else 0
+            "GPU instances: $shown dots in $batches batches, ${pickers.count { it.selfEnabled }} tap targets"
+        } else {
+            "one entity per quake: $shown dots"
+        }
+    }
+
     // ---------------------------------------------------------------- building
 
     fun setCatalog(quakes: List<Quake>) {
-        catalogMarkers.forEach { it.destroy() }
-        catalogMarkers.clear()
-        catalog = quakes
-        quakes.forEachIndexed { i, q -> catalogMarkers += makeMarker(q, CATALOG_PREFIX + i, catalogRoot) }
-        catalogShown = BooleanArray(quakes.size) { true }
-        catalogInCut = cutMask(quakes)
-        catalogGhost = BooleanArray(quakes.size)
-        if (cut != null) {
-            placeMarkers()
-            applyGhosts()
-        }
+        catalogSet.load(quakes)
+        rebuild(catalogSet)
         version++
     }
 
     fun setLive(quakes: List<Quake>) {
-        liveMarkers.forEach { it.destroy() }
-        liveMarkers.clear()
-        live = quakes
-        quakes.forEachIndexed { i, q -> liveMarkers += makeMarker(q, LIVE_PREFIX + i, liveRoot) }
-        liveShown = BooleanArray(quakes.size) { true }
-        liveInCut = cutMask(quakes)
-        liveGhost = BooleanArray(quakes.size)
-        if (cut != null) {
-            placeMarkers()
-            applyGhosts()
-        }
+        liveSet.load(quakes)
+        rebuild(liveSet)
         version++
     }
 
+    private fun sizeKey(radius: Float): Int = (radius * 20000f).roundToInt().coerceAtLeast(1)
+
+    /** Colliders are a little larger than the visible dot so small quakes are easy to point at. */
+    private fun shapeFor(key: Int): ShapeResource =
+        shapeCache.getOrPut(key) { ShapeResource.createSphere(key / 20000f * 1.8f + 0.004f) }
+
     private fun makeMarker(q: Quake, name: String, parent: Entity): ModelEntity {
-        val radius = (GlobeMath.markerRadiusFraction(q.mag) * R).toFloat()
-        val key = (radius * 20000f).roundToInt().coerceAtLeast(1)
+        val key = sizeKey((GlobeMath.markerRadiusFraction(q.mag) * R).toFloat())
         val mesh = meshCache.getOrPut(key) { MeshResource.createSphere(key / 20000f) }
-        // Colliders are a little larger than the visible dot so small quakes are easy to point at.
-        val shape = shapeCache.getOrPut(key) { ShapeResource.createSphere(key / 20000f * 1.8f + 0.004f) }
         val e = ModelEntity(mesh, materialFor(DepthClass.of(q.depthKm)))
         e.setName(name)
-        e.components.set(CollisionComponent(collisionShape = listOf(shape), physicsMaterial = physics))
+        e.components.set(CollisionComponent(collisionShape = listOf(shapeFor(key)), physicsMaterial = physics))
         e.components.set(InteractableComponent())
         // System hover highlight: the dot the user is looking at (eye tracking) or pointing at lights up.
         e.components.set(HoverEffectComponent())
         place(e, markerPosition(q))
         parent.addChild(e)
         return e
+    }
+
+    private fun dotTransform(q: Quake, k: Float): Transform {
+        val s = (GlobeMath.markerRadiusFraction(q.mag) * R).toFloat() * k / UNIT_R
+        return Transform(markerPosition(q), NO_TURN, Vector3(s, s, s))
     }
 
     private fun materialFor(c: DepthClass): PhysicallyBasedMaterial =
@@ -270,6 +457,64 @@ class GlobeScene {
             setOpacity(opacity)
             setPolygonFillMode(PolygonFillMode.LINE)
         }
+
+    // ---------------------------------------------------------------- tap targets (instanced mode)
+
+    /** Call once per UI frame: re-aims the tap targets when what is on show has changed (throttled). */
+    fun frame() {
+        if (!instanced || !pickDirty) return
+        val now = System.nanoTime()
+        if (now - lastPickNs < PICK_REFRESH_NS) return
+        lastPickNs = now
+        pickDirty = false
+        try {
+            refreshPicks()
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not place tap targets", t)
+        }
+    }
+
+    /** Puts the pool of invisible colliders on the dots on show: inside the open cut first, then the largest. */
+    private fun refreshPicks() {
+        val set = if (liveMode) liveSet else catalogSet
+        val chosen = RenderPlan.pickTargets(set.shown, set.inCut, set.mags, RenderPlan.PICK_POOL)
+        while (pickers.size < chosen.size) {
+            val e = Entity()
+            e.setName("pick-free")
+            e.components.set(CollisionComponent(collisionShape = listOf(shapeFor(1)), physicsMaterial = physics))
+            e.components.set(InteractableComponent())
+            e.components.set(HoverEffectComponent())
+            place(e, Vector3(0f, 0f, 0f))
+            pickRoot.addChild(e)
+            pickers += e
+            pickerKeys += 1
+        }
+        for (k in pickers.indices) {
+            val e = pickers[k]
+            if (k < chosen.size) {
+                val i = chosen[k]
+                val q = set.quakes[i]
+                e.setName(set.id(i))
+                val key = sizeKey((GlobeMath.markerRadiusFraction(q.mag) * R).toFloat() * set.scaleOf(i))
+                if (pickerKeys[k] != key) {
+                    e.components.set(CollisionComponent(collisionShape = listOf(shapeFor(key)), physicsMaterial = physics))
+                    pickerKeys[k] = key
+                }
+                place(e, markerPosition(q))
+                e.enabled = true
+            } else if (e.selfEnabled) {
+                e.setName("pick-free")
+                e.enabled = false
+            }
+        }
+    }
+
+    private fun hidePickers() {
+        pickers.forEach {
+            it.setName("pick-free")
+            it.enabled = false
+        }
+    }
 
     // ---------------------------------------------------------------- floating label
 
@@ -335,34 +580,23 @@ class GlobeScene {
     // ---------------------------------------------------------------- updates
 
     fun setLiveMode(liveMode: Boolean) {
+        this.liveMode = liveMode
         catalogRoot.enabled = !liveMode
         liveRoot.enabled = liveMode
+        pickDirty = true
         clearSelection()
     }
 
     /** Shows catalogue quakes with magnitude >= [minMag] that happened at or before [cursorMillis]. */
     fun applyCatalogFilter(minMag: Double, cursorMillis: Long) {
-        for (i in catalog.indices) {
-            val q = catalog[i]
-            val vis = q.mag >= minMag && q.timeMillis <= cursorMillis
-            if (vis != catalogShown[i]) {
-                catalogMarkers[i].enabled = vis
-                catalogShown[i] = vis
-            }
-        }
+        if (catalogSet.applyVisibility { q -> q.mag >= minMag && q.timeMillis <= cursorMillis }) pickDirty = true
     }
 
     fun applyLiveFilter(minMag: Double) {
-        for (i in live.indices) {
-            val vis = live[i].mag >= minMag
-            if (vis != liveShown[i]) {
-                liveMarkers[i].enabled = vis
-                liveShown[i] = vis
-            }
-        }
+        if (liveSet.applyVisibility { q -> q.mag >= minMag }) pickDirty = true
     }
 
-    fun visibleCatalogCount(): Int = catalogShown.count { it }
+    fun visibleCatalogCount(): Int = catalogSet.shown.count { it }
 
     fun applyExaggeration(k: Double) {
         exaggeration = k
@@ -392,18 +626,18 @@ class GlobeScene {
         place(root, GLOBE_CENTER, scale = globeScale, rotation = Quat(q[0].toFloat(), q[1].toFloat(), q[2].toFloat(), q[3].toFloat()))
     }
 
-    /** Puts every marker at its (stretched) depth, larger when it lies inside the open cut. */
+    /** Puts every marker at its (stretched) depth, larger when it lies inside the open cut, faded when outside. */
     private fun placeMarkers() {
-        for (i in catalog.indices) {
-            place(catalogMarkers[i], markerPosition(catalog[i]), scale = markerScale(catalogInCut, i))
+        try {
+            for (s in sets) s.placeAll()
+        } catch (t: Throwable) {
+            if (!instanced) throw t
+            // An instance update failed: fall back to entities and place them.
+            Log.w(TAG, "instance update failed; drawing one entity per quake", t)
+            setInstanced(false)
         }
-        for (i in live.indices) {
-            place(liveMarkers[i], markerPosition(live[i]), scale = markerScale(liveInCut, i))
-        }
+        pickDirty = true
     }
-
-    private fun markerScale(inCut: BooleanArray, i: Int): Float =
-        if (i < inCut.size && inCut[i]) CUT_HIGHLIGHT else 1f
 
     private fun cutMask(quakes: List<Quake>): BooleanArray =
         SectionMath.mask(
@@ -411,29 +645,6 @@ class GlobeScene {
             DoubleArray(quakes.size) { quakes[it].lat },
             DoubleArray(quakes.size) { quakes[it].lon },
         )
-
-    /**
-     * Fades every marker outside the open cut and restores the rest (all markers when no cut is open).
-     * Only markers whose state changes are touched, so opening the same cut twice costs nothing.
-     */
-    private fun applyGhosts() {
-        if (!ghostsWork) return
-        val open = cut != null
-        for (i in catalog.indices) {
-            val want = open && !(i < catalogInCut.size && catalogInCut[i])
-            if (want != catalogGhost[i]) {
-                if (!setLook(catalogMarkers[i], catalog[i], want)) return
-                catalogGhost[i] = want
-            }
-        }
-        for (i in live.indices) {
-            val want = open && !(i < liveInCut.size && liveInCut[i])
-            if (want != liveGhost[i]) {
-                if (!setLook(liveMarkers[i], live[i], want)) return
-                liveGhost[i] = want
-            }
-        }
-    }
 
     /** Swaps a marker between its normal and faded material; false (and ghosts off for good) on failure. */
     private fun setLook(e: ModelEntity, q: Quake, ghost: Boolean): Boolean {
@@ -461,20 +672,19 @@ class GlobeScene {
     fun setCut(s: CrossSection?) {
         cut = s
         cutRoot.enabled = s != null
-        catalogInCut = cutMask(catalog)
-        liveInCut = cutMask(live)
+        for (set in sets) set.inCut = cutMask(set.quakes)
         layoutCut()
         placeMarkers()
-        applyGhosts()
         selected?.let { showHalo(it) }
     }
 
+    /** Lays out the cut outline: one instanced batch when instancing works, else one small entity per dot. */
     private fun layoutCut() {
         val s = cut ?: return
-        var k = 0
+        val pts = ArrayList<Vector3>(CUT_DOTS)
         fun put(lat: Double, lon: Double, depthKm: Double) {
             val p = GlobeMath.position(lat, lon, depthKm, R.toDouble(), exaggeration)
-            place(cutDots[k++], Vector3(p[0].toFloat(), p[1].toFloat(), p[2].toFloat()))
+            pts += Vector3(p[0].toFloat(), p[1].toFloat(), p[2].toFloat())
         }
         for (i in 0 until CUT_ARC_DOTS) {
             val ll = SectionMath.pointAt(s, i / (CUT_ARC_DOTS - 1.0))
@@ -486,17 +696,46 @@ class GlobeScene {
             put(s.a.lat, s.a.lon, d)
             put(s.b.lat, s.b.lon, d)
         }
+        if (instanced) {
+            try {
+                val layer = cutLayer ?: InstancedDots("dots-cut", unitMesh(), cutMaterial, cutRoot).also { cutLayer = it }
+                val k = CUT_DOT_R / UNIT_R
+                pts.forEachIndexed { i, p -> layer.put("c$i", Transform(p, NO_TURN, Vector3(k, k, k))) }
+                cutDots.forEach { it.enabled = false }
+                return
+            } catch (t: Throwable) {
+                Log.w(TAG, "instanced cut outline unavailable; using one entity per dot", t)
+            }
+        }
+        try {
+            cutLayer?.clear()
+        } catch (t: Throwable) {
+            cutLayer?.entity?.enabled = false
+        }
+        if (cutDots.isEmpty()) {
+            val mesh = MeshResource.createSphere(CUT_DOT_R)
+            repeat(CUT_DOTS) { i ->
+                val d = ModelEntity(mesh, cutMaterial)
+                d.setName("cut:$i")
+                cutRoot.addChild(d)
+                cutDots += d
+            }
+        }
+        pts.forEachIndexed { i, p ->
+            cutDots[i].enabled = true
+            place(cutDots[i], p)
+        }
     }
 
     // ---------------------------------------------------------------- selection
 
-    /** Resolves a tapped entity to its quake, or null if it is not a marker. */
+    /** Resolves a tapped entity (a dot in entity mode, a tap target in instanced mode) to its quake. */
     fun quakeOf(e: Entity): Quake? {
         val n = e.getName()
         val idx = n.substringAfter(':', "").toIntOrNull() ?: return null
         return when {
-            n.startsWith(CATALOG_PREFIX) -> catalog.getOrNull(idx)
-            n.startsWith(LIVE_PREFIX) -> live.getOrNull(idx)
+            n.startsWith(CATALOG_PREFIX) -> catalogSet.quakes.getOrNull(idx)
+            n.startsWith(LIVE_PREFIX) -> liveSet.quakes.getOrNull(idx)
             else -> null
         }
     }
@@ -508,7 +747,7 @@ class GlobeScene {
 
     /** Selects the catalogue quake with this USGS id (used by the debug/test hook). */
     fun selectById(id: String): Quake? {
-        val q = catalog.firstOrNull { it.id == id } ?: live.firstOrNull { it.id == id } ?: return null
+        val q = catalogSet.quakes.firstOrNull { it.id == id } ?: liveSet.quakes.firstOrNull { it.id == id } ?: return null
         select(q)
         return q
     }
@@ -521,8 +760,8 @@ class GlobeScene {
 
     private fun showHalo(q: Quake) {
         // A quake inside the open cut is drawn larger; its halo grows with it.
-        val idx = catalog.indexOf(q)
-        val k = if (idx >= 0) markerScale(catalogInCut, idx) else markerScale(liveInCut, live.indexOf(q).coerceAtLeast(0))
+        val idx = catalogSet.quakes.indexOf(q)
+        val k = if (idx >= 0) catalogSet.scaleOf(idx) else liveSet.scaleOf(liveSet.quakes.indexOf(q).coerceAtLeast(0))
         val r = (GlobeMath.markerRadiusFraction(q.mag) * R).toFloat() * k
         place(halo, markerPosition(q), scale = r * 2.6f + 0.006f)
         halo.enabled = true
@@ -546,7 +785,7 @@ class GlobeScene {
             t.setScaleVector(s)
             if (rotation != null) t.setQuaternion(rotation)
         } else {
-            e.components.set(TransformComponent(position, rotation ?: Quat(0f, 0f, 0f, 1f), s))
+            e.components.set(TransformComponent(position, rotation ?: NO_TURN, s))
         }
     }
 }

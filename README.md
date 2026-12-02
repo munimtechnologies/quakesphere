@@ -8,9 +8,10 @@ the slice grow on the globe while every other quake fades to a ghost, and a seco
 plate side-on, at true scale, with its measured dip. Replay 26 years in 45 seconds and every great quake
 rings from the spot where it struck, lower the deeper it was.
 
-Status: **v0.6, work in progress.** All SDK calls were checked against PICO's API reference (6.2.8 and
-6.3.4) and PICO's Apache-2.0 sample apps. A headless build and unit-test run is queued. The app has
-**not yet compiled or run on the PICO Emulator or a headset**. This README will say so when it has.
+Status: **v0.7, work in progress.** All SDK calls were checked against PICO's API reference (6.2.8 and
+6.3.4), PICO's Apache-2.0 sample apps and PICO's own agent guidelines (PICO-Intelligent-Plugins). A
+headless build and unit-test run is queued. The app has **not yet compiled or run on the PICO Emulator or a
+headset**. This README will say so when it has.
 
 ## What it does
 
@@ -47,6 +48,21 @@ Status: **v0.6, work in progress.** All SDK calls were checked against PICO's AP
   the public USGS feed, and the tour.
 - **Works offline.** The 2000-2026 catalogue is bundled with the app. Only the live view needs a network.
 
+## Drawing thousands of quakes inside PICO's frame budget
+
+PICO's guideline for shared-space apps (the `spatial-sdk-guideline` skill in
+[PICO-Intelligent-Plugins](https://github.com/Pico-Developer/PICO-Intelligent-Plugins), reference
+`performance-budgets.md`) budgets about **30 active entities and 80 draw calls per frame** at 90 fps. Up to
+v0.6 Quakesphere drew each of its ~3,800 quakes as its own entity, with its own collider and hover effect:
+thousands of draw calls, far over that budget. From v0.7 the dots are **GPU instances**
+(`ModelComponent.meshInstances` with a `MeshInstancesResource`): one batch per depth colour and look
+(normal or faded), plus one for the slice outline, so the whole globe takes a handful of draw calls. Taps
+and gaze still work through a pool of 200 invisible tap targets. Every few hundred milliseconds they move
+to the dots on show: those inside the open slice first, then the largest. If instancing fails at runtime,
+the app falls back to one entity per quake by itself. The side window's footer says which mode is in use,
+and the `render` debug command switches between the two so frame time can be compared with
+`pico-cli perf`. The data report prints the cost of both modes for the real catalogue.
+
 ## Build (headless, no Android Studio)
 
     ci/build-headless.sh        # SRC=<repo> OUT=<dir>: installs SDK + Gradle 8.10.2, fetches the
@@ -63,10 +79,11 @@ sample (AGP 8.8.2, Kotlin 2.0.0, SDK BOM 6.3.4). `-PspatialBom=6.2.8` builds aga
 Unit tests (JVM, no device): CSV parsing, globe geometry, quaternions, region angles, depth classes, label
 placement, the cross-section maths (great-circle projection, date-line crossing, slice selection and the
 globe highlight mask, dip fitting), the replay sound (depth bands, pitch steps, WAV encoding, which quakes
-ring each frame), and the guided tour (every caption checked against a hand-made catalogue whose numbers
-are worked out by hand, plus the player's clock). When the real catalogue is present, `CatalogReportTest`
-writes `app/build/quakesphere-data-report.txt`: counts, the largest and deepest quakes, what each preset
-slice holds, and the tour exactly as narrated.
+ring each frame), the guided tour (every caption checked against a hand-made catalogue whose numbers
+are worked out by hand, plus the player's clock), and the render plan (instance batches, which dots get
+tap targets, draw-call budget). When the real catalogue is present, `CatalogReportTest` writes
+`app/build/quakesphere-data-report.txt`: counts, the largest and deepest quakes, what each preset slice
+holds, the tour exactly as narrated, and the drawing cost of both render modes.
 
 ## Test on the PICO Emulator
 
@@ -83,18 +100,24 @@ a receiver declared in the manifest. The emulator cannot script hand input, so d
 commands: `tour` (guided tour; `--es arg next|back|stop`, or a region name such as `Andes` to turn to it),
 `select <usgs-id>`, `largest`, `deepest`, `section <name>`, `slicehere`, `cut <id1>,<id2>`,
 `scale <0.5-1.6>`, `replay`, `pause`, `live`, `minmag <m>`, `stretch <1-5>`, `spin on|off`,
-`sound on|off`, `clear`. Release builds ignore them.
+`sound on|off`, `clear`, `render entities|instanced`. Release builds ignore them.
 
 ## How it was made
 
 Quakesphere is made with AI agents (Claude) working for MV2 of Munim, Inc. An agent read PICO's public
-API reference and Apache-2.0 samples, wrote the code and unit tests, and builds the APK in a sealed Linux
-container. Each iteration reads the compiler output and a `javap` dump of the SDK's real API and fixes the
-code. No human has written or reviewed the code yet. The full process, including its limits, is in
-[docs/agentic-workflow.md](docs/agentic-workflow.md).
+API reference, Apache-2.0 samples and agent guidelines, wrote the code and unit tests, and builds the APK
+in a sealed Linux container. Each iteration reads the compiler output and a `javap` dump of the SDK's real
+API and fixes the code. No human has written or reviewed the code yet. The full process, including its
+limits, is in [docs/agentic-workflow.md](docs/agentic-workflow.md).
 
 ## Changelog
 
+- **0.7.0** (2026-12-02): quake dots are drawn as GPU instances (`MeshInstancesResource`), one batch per
+  depth colour and look plus one for the slice outline, instead of one entity per quake. This brings the
+  globe from thousands of draw calls to a handful, within PICO's shared-space guideline of about 80. A pool
+  of 200 invisible tap targets follows the dots on show (inside the slice first, then the largest). The app
+  falls back to one entity per quake by itself if instancing fails. New `render` debug command, a render
+  line in the side window, render-plan unit tests, and drawing cost in the data report; version 0.7.0.
 - **0.6.0** (2026-12-02): with a slice open, every quake outside it fades to a faint ghost (same depth
   colour, 14% opacity) by swapping the marker's material in place (`ModelComponent.materials[0]`); if the
   swap is not supported the app falls back to the 0.5 look. Overlay builds fit Gradle to small CI

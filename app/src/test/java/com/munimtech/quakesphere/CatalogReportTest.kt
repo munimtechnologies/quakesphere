@@ -6,6 +6,7 @@ import com.munimtech.quakesphere.data.QuakeCsv
 import com.munimtech.quakesphere.geo.DepthClass
 import com.munimtech.quakesphere.geo.SectionMath
 import com.munimtech.quakesphere.geo.Sections
+import com.munimtech.quakesphere.scene.RenderPlan
 import com.munimtech.quakesphere.tour.TourScript
 import java.io.File
 import java.time.Instant
@@ -17,8 +18,9 @@ import org.junit.Test
 /**
  * Runs only when the build has put the real USGS catalogue into the assets (ci/build-headless.sh does). Checks
  * it parsed sanely and writes build/quakesphere-data-report.txt: counts by year and depth class, the largest and
- * deepest quakes, what each preset slice holds (count, deepest, fitted dip and direction), and the guided tour
- * exactly as the app will narrate it at the default magnitude filter (it doubles as the demo video script).
+ * deepest quakes, what each preset slice holds (count, deepest, fitted dip and direction), the guided tour
+ * exactly as the app will narrate it at the default magnitude filter (it doubles as the demo video script), and
+ * the per-frame drawing cost of both render modes against PICO's shared-space budget.
  */
 class CatalogReportTest {
     @Test
@@ -78,6 +80,27 @@ class CatalogReportTest {
                 s.spin?.let { if (it) "spin" else "no spin" },
             )
             line("     -> " + what.joinToString(", "))
+        }
+        line("")
+        // Drawing cost per frame. Fixed scene: root, catalog/live/cut/pick roots, 2 shells, halo, label, 8 sound
+        // emitters, pedestal = 17 entities, of which the shells, halo, label panel and pedestal draw (5).
+        line(
+            "drawing cost per frame vs PICO's shared-space guideline (~${RenderPlan.SHARED_SPACE_ENTITY_BUDGET} active " +
+                "entities, ~${RenderPlan.SHARED_SPACE_DRAW_CALL_BUDGET} draw calls):"
+        )
+        for (m in listOf(6.0, 6.3, 7.0)) {
+            val shownQ = cat.quakes.filter { it.mag >= m }
+            val looks = shownQ.map { DepthClass.of(it.depthKm) }.distinct().size
+            val e = RenderPlan.entityMode(shownQ.size, cutDots = 0, fixedEntities = 17, fixedDraws = 5)
+            val i = RenderPlan.instancedMode(shownQ.size, groups = looks, fixedEntities = 17, fixedDraws = 5)
+            line(
+                String.format(
+                    Locale.US,
+                    "  M%.1f+ %4d dots: one entity each -> %4d entities, %4d draw calls, %4d colliders; " +
+                        "GPU instances -> %3d entities, %2d draw calls, %3d colliders",
+                    m, shownQ.size, e.entities, e.drawCalls, e.colliders, i.entities, i.drawCalls, i.colliders,
+                )
+            )
         }
         File("build").mkdirs()
         File("build/quakesphere-data-report.txt").writeText(sb.toString())

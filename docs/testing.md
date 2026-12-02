@@ -32,8 +32,7 @@ A globe volume opens with a side window on its left and a toolbar under it. *(un
    window opens with the cross-section. On the globe, the slice is outlined in white, **the quakes
    inside it grow and all other quakes fade to faint ghosts**, so the sinking plate shows alone as a
    tilted sheet in 3D. The section window shows the same quakes side-on at true scale, with the plate's
-   measured dip. Closing the slice brings every quake back to full strength. *(unverified: if the SDK
-   does not accept the material swap, the other quakes simply stay as they are.)*
+   measured dip. Closing the slice brings every quake back to full strength. *(unverified)*
 6. Press **Replay 2000 to now** on the toolbar: 26 years in 45 seconds. Each M7+ quake rings from its own
    place on the globe; deeper quakes sound lower. With a slice open, the section fills in as the replay runs.
 7. Switch on **Draw my own slice** and tap two quakes to cut anywhere. **Turn the slice 30°** rotates it.
@@ -58,6 +57,28 @@ receiver declared in the manifest, so without it the commands are silently dropp
 
 The full list is in the README. Release builds ignore these commands.
 
+## Render check: GPU instances vs one entity per quake
+
+From v0.7 the quake dots are GPU instances: a handful of draw calls instead of one per quake (see the
+README, "Drawing thousands of quakes inside PICO's frame budget"). The side window's last lines say which
+mode is in use, for example `Drawing: GPU instances: 1712 dots in 6 batches, 200 tap targets`, and the
+same line is logged at start (`adb logcat -s Quakesphere GlobeScene`). *(unverified)*
+
+1. At start, check that the dots are visible in their depth colours and that looking at a large dot
+   lights it up. If the footer says `one entity per quake`, instancing failed and the app fell back by
+   itself; the reason is in logcat under `GlobeScene`.
+2. Compare frame time in the two modes on the same scene:
+
+        $A --es cmd minmag --es arg 6.0           # every M6+ quake on show (~3,800)
+        pico-cli perf live                         # note the frame time
+        $A --es cmd render --es arg entities      # v0.6 drawing: one entity per quake
+        pico-cli perf live
+        $A --es cmd render --es arg instanced     # back to GPU instances
+
+3. In instanced mode, small dots (well below the largest 200 on show) cannot be tapped. That is the
+   trade for the frame budget. Raise the magnitude filter, or open a slice, and the tap targets move to
+   the dots that remain.
+
 ## Build it yourself
 
     BASE_SHA=<commit> ci/overlay-build.sh     # or, on a full checkout:
@@ -66,7 +87,8 @@ The full list is in the README. Release builds ignore these commands.
 This needs only a JDK 17 and network access. The script installs the Android SDK and Gradle, downloads
 the USGS catalogue, runs the unit tests and writes the APK to `out/apk/`. The unit tests also write
 `out/data/quakesphere-data-report.txt`, which holds the catalogue counts, the preset slices with their
-fitted dips, and the guided tour's narration, word for word as the app shows it.
+fitted dips, the guided tour's narration word for word as the app shows it, and the drawing cost of both
+render modes.
 
 ## Known limits
 
@@ -74,5 +96,7 @@ fitted dips, and the guided tour's narration, word for word as the app shows it.
   centre, which is accurate but hard to read.
 - Catalogue: USGS ComCat, M6.0+, 2000-01-01 to the build date. Magnitudes and depths are as USGS lists
   them; poorly constrained depths (often a fixed 10 km or 33 km) are shown as given.
+- In the default GPU-instance mode only 200 dots at a time can be tapped (inside the open slice first,
+  then the largest on show).
 - Made with AI agents working for MV2 of Munim, Inc. (see docs/agentic-workflow.md). No human has
   reviewed the code yet.

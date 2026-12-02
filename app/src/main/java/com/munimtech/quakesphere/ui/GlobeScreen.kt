@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -84,6 +85,8 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
     val state = remember { AppState(catalog) }
     val scene = remember { GlobeScene() }
     val scope = rememberCoroutineScope()
+    // How the dots are drawn right now (GPU instances or one entity each), refreshed about once a second.
+    val renderInfo = remember { mutableStateOf("") }
 
     // The floating label: a small 2D panel that the scene hangs above the selected quake, facing the viewer.
     val labelPanel = attachmentPanelComponent(size = panelSize(380.dp, 132.dp)) { QuakeLabel(state.selected) }
@@ -123,6 +126,7 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
         var lastVersion = -1
         var cueCursor = Long.MIN_VALUE
         var pushedCursor = Long.MIN_VALUE
+        var frames = 0
         val pushStep = ((catalog.endMillis - catalog.startMillis) / 180L).coerceAtLeast(1L)
         while (isActive) {
             delay(33)
@@ -178,6 +182,12 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
                 pushedCursor = Long.MIN_VALUE
                 cueCursor = Long.MIN_VALUE
             }
+            // Re-aim the tap targets at the dots now on show (instanced drawing; throttled inside).
+            scene.frame()
+            if (++frames % 30 == 0) {
+                val info = scene.renderSummary()
+                if (info != renderInfo.value) renderInfo.value = info
+            }
         }
     }
 
@@ -223,11 +233,12 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
                 scene.loadSound(context)
                 content.addEntity(scene.root)
                 content.addEntity(scene.pedestal)
+                Log.i("Quakesphere", "scene ready: ${scene.renderSummary()}")
             },
         )
     }
 
-    Subwindow { SidePanel(state, scene, showSection) }
+    Subwindow { SidePanel(state, scene, showSection, renderInfo.value) }
 
     // cornerSize picks the basic Toolbar overload (the segmented overload also takes a single content lambda).
     Toolbar(cornerSize = ToolbarDefaults.CornerRadius) {
@@ -394,7 +405,7 @@ private fun QuakeLabel(q: Quake?) {
 }
 
 @Composable
-private fun SidePanel(state: AppState, scene: GlobeScene, showSection: (CrossSection) -> Unit) {
+private fun SidePanel(state: AppState, scene: GlobeScene, showSection: (CrossSection) -> Unit, renderInfo: String) {
     Column(
         modifier = Modifier.width(440.dp).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -480,6 +491,7 @@ private fun SidePanel(state: AppState, scene: GlobeScene, showSection: (CrossSec
         }
 
         HorizontalDivider()
+        if (renderInfo.isNotEmpty()) Text("Drawing: $renderInfo", fontSize = 12.sp, color = Color(0.70f, 0.76f, 0.85f, 1f))
         Text(
             "Data: USGS ComCat (public domain). Made with AI agents working for MV2, Munim, Inc. Apache-2.0.",
             fontSize = 12.sp,
@@ -588,6 +600,12 @@ private fun runCommand(
         "spin" -> state.autoSpin = c.arg != "off"
         "sound" -> state.soundOn = c.arg != "off"
         "clear" -> { state.selected = null; scene.clearSelection() }
+        // --es arg entities|instanced: draw the dots as one entity each (v0.6) or as GPU instances (v0.7 default),
+        // to compare frame time with `pico-cli perf` on the same scene. Logs the mode actually in use.
+        "render" -> {
+            scene.setInstanced(c.arg != "entities")
+            Log.i("Quakesphere", "render: ${scene.renderSummary()}")
+        }
     }
 }
 
