@@ -108,6 +108,17 @@ object SectionMath {
         return out
     }
 
+    /**
+     * One flag per point: true when it lies inside the slice, by the same rule as [select] (depth plays no
+     * part in it). Used to make the slice's quakes stand out on the globe. A null section marks nothing.
+     */
+    fun mask(s: CrossSection?, lats: DoubleArray, lons: DoubleArray): BooleanArray {
+        val out = BooleanArray(lats.size)
+        if (s == null) return out
+        for (p in select(s, lats, lons, DoubleArray(lats.size))) out[p.index] = true
+        return out
+    }
+
     /** Least-squares line depth = intercept + slope * along over points at or below [minDepthKm]; null if fewer than [minCount]. */
     fun fitDip(points: List<SectionPoint>, minDepthKm: Double = 70.0, minCount: Int = 8): DipFit? {
         val pts = points.filter { it.depthKm >= minDepthKm }

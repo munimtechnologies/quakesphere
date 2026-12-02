@@ -3,22 +3,24 @@
 A PICO OS 6 spatial app (Kotlin, PICO Spatial SDK 6.3.4) that puts every magnitude 6+ earthquake since
 2000 inside a see-through Earth on your desk, each at its real depth. Seen in 3D, the deep quakes no longer
 look like scattered dots. They line up into tilted sheets: the plates sinking under Japan, Tonga, the Andes
-and Indonesia, down to the 660 km boundary where earthquakes stop. Slice through any of them and a second
-window shows the sinking plate side-on, at true scale, with its measured dip. Replay 26 years in 45 seconds
-and every great quake rings from the spot where it struck, lower the deeper it was.
+and Indonesia, down to the 660 km boundary where earthquakes stop. Slice through any of them: the quakes in
+the slice grow on the globe, and a second window shows the sinking plate side-on, at true scale, with its
+measured dip. Replay 26 years in 45 seconds and every great quake rings from the spot where it struck,
+lower the deeper it was.
 
-Status: **v0.4, work in progress.** All SDK calls were checked against PICO's API reference (6.2.8 and
+Status: **v0.5, work in progress.** All SDK calls were checked against PICO's API reference (6.2.8 and
 6.3.4) and PICO's Apache-2.0 sample apps. A headless build and unit-test run is queued. The app has
 **not yet compiled or run on the PICO Emulator or a headset**. This README will say so when it has.
 
 ## What it does
 
 - **A guided tour** (about 100 seconds; "Take the tour" in the side window or "Tour" on the toolbar). It
-  walks through the catalogue's own story. First the welcome, then how many quakes are shallow and how many deep. Next come the largest
-  quakes, with their energy compared to a magnitude 7, and a slice through the sinking plate under Tonga
-  with its measured dip. After that, the deepest quake, then Japan and its biggest quake, and finally the replay with sound. Every number in
-  a caption is computed from the bundled catalogue when the tour starts, so it stays true if the data
-  changes. Back, Next and End buttons; tapping a quake ends the tour.
+  walks through the catalogue's own story. First the welcome, then how many quakes are shallow and how
+  many deep. Next come the largest quakes, with their energy compared to a magnitude 7, and a slice
+  through the sinking plate under Tonga with its measured dip. After that, the deepest quake, then Japan
+  and its biggest quake, and finally the replay with sound. Every number in a caption is computed from
+  the bundled catalogue when the tour starts, so it stays true if the data changes. Back, Next and End
+  buttons; tapping a quake ends the tour.
 - **A volume, not a window.** The globe is a wireframe Earth in a volumetric WindowContainer. Each
   earthquake is a glowing dot at its latitude, longitude and depth. Colour shows the depth class
   (shallow <70 km, intermediate 70-300 km, deep 300-700 km) and size shows magnitude.
@@ -29,11 +31,13 @@ Status: **v0.4, work in progress.** All SDK calls were checked against PICO's AP
   slide to turn the Earth. Pinch with two hands to resize the globe.
 - **Cross-section window** (a second WindowContainer). Pick a sinking plate (Tonga-Fiji, Japan-Kurils,
   Andes, Indonesia, Hindu Kush), slice through the quake you selected, or switch on "Draw my own slice"
-  and tap two quakes. The cut is outlined on the globe. The section window plots every quake within
-  150 km of the line by distance and depth on **one shared scale**, so the angle you see is the real
-  angle. It fits a line through the quakes deeper than 70 km and reports the plate's average dip and
-  direction (for example "towards the west"). Selecting a quake on the globe rings it in the section.
-  During a replay the section fills in with time, so you watch the plate's outline appear quake by quake.
+  and tap two quakes. The cut is outlined on the globe and **the quakes inside it are drawn 1.8x larger**,
+  so the slab stands out in 3D from any angle, not only in the side-on plot. The section window plots
+  every quake within 150 km of the line by distance and depth on **one shared scale**, so the angle you
+  see is the real angle. It fits a line through the quakes deeper than 70 km and reports the plate's
+  average dip and direction (for example "towards the west"). Selecting a quake on the globe rings it in
+  the section. During a replay the section fills in with time, so you watch the plate's outline appear
+  quake by quake.
 - **Spatial sound.** During the replay each M7+ quake plays a short tone from its own position on the
   globe. Pitch falls with depth (eight steps over two and a half octaves, 0 to 700 km), so a burst of
   deep quakes under Tonga sounds different from a shallow sequence off Japan. The tones are synthesised
@@ -56,26 +60,29 @@ The PICO Spatial SDK resolves from PICO's public Maven repository
 sample (AGP 8.8.2, Kotlin 2.0.0, SDK BOM 6.3.4). `-PspatialBom=6.2.8` builds against the previous SDK.
 
 Unit tests (JVM, no device): CSV parsing, globe geometry, quaternions, region angles, depth classes, label
-placement, the cross-section maths (great-circle projection, date-line crossing, slice selection, dip
-fitting), the replay sound (depth bands, pitch steps, WAV encoding, which quakes ring each frame), and the
-guided tour (every caption checked against a hand-made catalogue whose numbers are worked out by hand,
-plus the player's clock). When the real catalogue is present, `CatalogReportTest` writes
-`app/build/quakesphere-data-report.txt`: counts, the largest and deepest quakes, what each preset slice
-holds, and the tour exactly as narrated.
+placement, the cross-section maths (great-circle projection, date-line crossing, slice selection and the
+globe highlight mask, dip fitting), the replay sound (depth bands, pitch steps, WAV encoding, which quakes
+ring each frame), and the guided tour (every caption checked against a hand-made catalogue whose numbers
+are worked out by hand, plus the player's clock). When the real catalogue is present, `CatalogReportTest`
+writes `app/build/quakesphere-data-report.txt`: counts, the largest and deepest quakes, what each preset
+slice holds, and the tour exactly as narrated.
 
 ## Test on the PICO Emulator
 
-    pico-cli app install app/build/outputs/apk/debug/app-debug.apk
-    adb shell am broadcast -a com.munimtech.quakesphere.DEBUG --es cmd tour
-    adb shell am broadcast -a com.munimtech.quakesphere.DEBUG --es cmd tour --es arg next
-    adb shell am broadcast -a com.munimtech.quakesphere.DEBUG --es cmd section --es arg Tonga-Fiji
-    adb shell am broadcast -a com.munimtech.quakesphere.DEBUG --es cmd deepest
-    adb shell am broadcast -a com.munimtech.quakesphere.DEBUG --es cmd replay
+Step-by-step instructions for judges, with a two-minute hands-and-eyes walk-through, are in
+[docs/testing.md](docs/testing.md). In short:
 
-The emulator cannot script hand input, so debug builds accept these commands: `tour` (guided tour;
-`--es arg next|back|stop`, or a region name such as `Andes` to turn to it), `select <usgs-id>`, `largest`,
-`deepest`, `section <name>`, `slicehere`, `cut <id1>,<id2>`, `scale <0.5-1.6>`, `replay`, `pause`, `live`,
-`minmag <m>`, `stretch <1-5>`, `spin on|off`, `sound on|off`, `clear`. Release builds ignore them.
+    pico-cli app install app/build/outputs/apk/debug/app-debug.apk
+    adb shell am broadcast -p com.munimtech.quakesphere -a com.munimtech.quakesphere.DEBUG --es cmd tour
+    adb shell am broadcast -p com.munimtech.quakesphere -a com.munimtech.quakesphere.DEBUG --es cmd tour --es arg next
+    adb shell am broadcast -p com.munimtech.quakesphere -a com.munimtech.quakesphere.DEBUG --es cmd section --es arg Tonga-Fiji
+
+Keep the `-p com.munimtech.quakesphere`: since Android 8 a broadcast without a package is not delivered to
+a receiver declared in the manifest. The emulator cannot script hand input, so debug builds accept these
+commands: `tour` (guided tour; `--es arg next|back|stop`, or a region name such as `Andes` to turn to it),
+`select <usgs-id>`, `largest`, `deepest`, `section <name>`, `slicehere`, `cut <id1>,<id2>`,
+`scale <0.5-1.6>`, `replay`, `pause`, `live`, `minmag <m>`, `stretch <1-5>`, `spin on|off`,
+`sound on|off`, `clear`. Release builds ignore them.
 
 ## How it was made
 
@@ -87,6 +94,10 @@ code. No human has written or reviewed the code yet. The full process, including
 
 ## Changelog
 
+- **0.5.0** (2026-12-02): the quakes inside an open slice are drawn 1.8x larger on the globe (preset
+  slices, your own cuts and the tour's slice stops), with a unit-tested selection mask shared with the
+  section plot; testing instructions for judges (docs/testing.md); debug broadcasts now name the package
+  (`-p`), without which Android 8+ drops them; version 0.5.0.
 - **0.4.0** (2026-12-02): guided tour built from the catalogue's own numbers (8 stops, about 100 s), with
   a caption card, progress bar and Back/Next/End; `tour` debug command drives it; a catalogue report
   test that prints the tour narration; overlay builds (`ci/overlay-build.sh`); agentic-workflow notes.

@@ -11,6 +11,7 @@ import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -57,6 +58,21 @@ class SectionMathTest {
         val got = SectionMath.select(equator, lats, lons, depths)
         assertEquals(listOf(0, 3), got.map { it.index })
         assertEquals(40.0, got[1].depthKm, 0.0)
+    }
+
+    /**
+     * The globe highlight uses the same rule as the section plot. Worked by hand on the equator slice
+     * (1 degree = 111.2 km, half-width 150 km, along-track 0 to 10 degrees):
+     * (1N, 5E) 111 km off, inside -> true; (2S, 3E) 222 km off -> false; (0, 12E) past the end -> false;
+     * (0.5N, 9.9E) 56 km off, inside -> true; (0, 1W) before the start -> false. No section marks nothing.
+     */
+    @Test
+    fun maskMatchesSelectAndNullMarksNothing() {
+        val lats = doubleArrayOf(1.0, -2.0, 0.0, 0.5, 0.0)
+        val lons = doubleArrayOf(5.0, 3.0, 12.0, 9.9, -1.0)
+        assertArrayEquals(booleanArrayOf(true, false, false, true, false), SectionMath.mask(equator, lats, lons))
+        assertArrayEquals(BooleanArray(5), SectionMath.mask(null, lats, lons))
+        assertEquals(0, SectionMath.mask(equator, DoubleArray(0), DoubleArray(0)).size)
     }
 
     @Test

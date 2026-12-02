@@ -37,7 +37,9 @@ import kotlin.math.roundToInt
  * The 3D content of the volume: a wireframe Earth, a faint shell at the 660 km boundary,
  * one glowing marker per earthquake at its true (or exaggerated) depth, a selection halo with a floating
  * label, the outline of the current cross-section cut, a small pool of positional sound emitters for the
- * replay, and a pedestal the user grabs to turn the globe. Every method must run on the main thread.
+ * replay, and a pedestal the user grabs to turn the globe. While a cut is open, the quakes inside it are
+ * drawn larger, so the sinking plate stands out on the globe itself and not only in the section window.
+ * Every method must run on the main thread.
  */
 class GlobeScene {
     companion object {
@@ -53,6 +55,9 @@ class GlobeScene {
         private const val CUT_ARC_DOTS = 36
         private const val CUT_POST_DOTS = 10
         private const val CUT_FLOOR_KM = 700.0
+
+        /** Size of a marker inside the open cut, relative to its normal size. */
+        private const val CUT_HIGHLIGHT = 1.8f
 
         /** Sound emitters reused round-robin; more than enough for the replay's at most 3 tones per frame. */
         private const val SOUND_POOL = 8
@@ -91,10 +96,12 @@ class GlobeScene {
     private var catalog: List<Quake> = emptyList()
     private val catalogMarkers = ArrayList<ModelEntity>()
     private var catalogShown = BooleanArray(0)
+    private var catalogInCut = BooleanArray(0)
 
     private var live: List<Quake> = emptyList()
     private val liveMarkers = ArrayList<ModelEntity>()
     private var liveShown = BooleanArray(0)
+    private var liveInCut = BooleanArray(0)
 
     private val cutDots = ArrayList<ModelEntity>()
     private var cut: CrossSection? = null
@@ -182,6 +189,8 @@ class GlobeScene {
         catalog = quakes
         quakes.forEachIndexed { i, q -> catalogMarkers += makeMarker(q, CATALOG_PREFIX + i, catalogRoot) }
         catalogShown = BooleanArray(quakes.size) { true }
+        catalogInCut = cutMask(quakes)
+        if (cut != null) placeMarkers()
         version++
     }
 
@@ -191,6 +200,8 @@ class GlobeScene {
         live = quakes
         quakes.forEachIndexed { i, q -> liveMarkers += makeMarker(q, LIVE_PREFIX + i, liveRoot) }
         liveShown = BooleanArray(quakes.size) { true }
+        liveInCut = cutMask(quakes)
+        if (cut != null) placeMarkers()
         version++
     }
 
@@ -327,8 +338,7 @@ class GlobeScene {
         exaggeration = k
         val f = GlobeMath.radiusFraction(GlobeMath.D660_KM, k).toFloat()
         place(shell660, Vector3(0f, 0f, 0f), scale = f)
-        catalog.forEachIndexed { i, q -> place(catalogMarkers[i], markerPosition(q)) }
-        live.forEachIndexed { i, q -> place(liveMarkers[i], markerPosition(q)) }
+        placeMarkers()
         selected?.let { showHalo(it) }
         layoutCut()
     }
@@ -352,13 +362,37 @@ class GlobeScene {
         place(root, GLOBE_CENTER, scale = globeScale, rotation = Quat(q[0].toFloat(), q[1].toFloat(), q[2].toFloat(), q[3].toFloat()))
     }
 
+    /** Puts every marker at its (stretched) depth, larger when it lies inside the open cut. */
+    private fun placeMarkers() {
+        for (i in catalog.indices) {
+            place(catalogMarkers[i], markerPosition(catalog[i]), scale = markerScale(catalogInCut, i))
+        }
+        for (i in live.indices) {
+            place(liveMarkers[i], markerPosition(live[i]), scale = markerScale(liveInCut, i))
+        }
+    }
+
+    private fun markerScale(inCut: BooleanArray, i: Int): Float =
+        if (i < inCut.size && inCut[i]) CUT_HIGHLIGHT else 1f
+
+    private fun cutMask(quakes: List<Quake>): BooleanArray =
+        SectionMath.mask(
+            cut,
+            DoubleArray(quakes.size) { quakes[it].lat },
+            DoubleArray(quakes.size) { quakes[it].lon },
+        )
+
     // ---------------------------------------------------------------- cross-section cut
 
-    /** Outlines [s] on the globe (or hides the outline when null). */
+    /** Outlines [s] on the globe and enlarges the quakes inside it (or undoes both when null). */
     fun setCut(s: CrossSection?) {
         cut = s
         cutRoot.enabled = s != null
+        catalogInCut = cutMask(catalog)
+        liveInCut = cutMask(live)
         layoutCut()
+        placeMarkers()
+        selected?.let { showHalo(it) }
     }
 
     private fun layoutCut() {
@@ -412,7 +446,10 @@ class GlobeScene {
     }
 
     private fun showHalo(q: Quake) {
-        val r = (GlobeMath.markerRadiusFraction(q.mag) * R).toFloat()
+        // A quake inside the open cut is drawn larger; its halo grows with it.
+        val idx = catalog.indexOf(q)
+        val k = if (idx >= 0) markerScale(catalogInCut, idx) else markerScale(liveInCut, live.indexOf(q).coerceAtLeast(0))
+        val r = (GlobeMath.markerRadiusFraction(q.mag) * R).toFloat() * k
         place(halo, markerPosition(q), scale = r * 2.6f + 0.006f)
         halo.enabled = true
         if (labelAttached) {

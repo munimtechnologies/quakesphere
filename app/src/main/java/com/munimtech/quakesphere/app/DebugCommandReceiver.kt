@@ -15,7 +15,8 @@ data class DebugCommand(val cmd: String, val arg: String)
 /**
  * The PICO emulator cannot script hand or eye input, so automated tests and the demo recording drive the
  * app through broadcasts, for example:
- *   adb shell am broadcast -a com.munimtech.quakesphere.DEBUG --es cmd tour --es arg Tonga-Fiji
+ *   adb shell am broadcast -p com.munimtech.quakesphere -a com.munimtech.quakesphere.DEBUG --es cmd tour
+ * The -p matters: since Android 8 a broadcast without a package is not delivered to a manifest receiver.
  * Only debuggable builds act on them.
  */
 object DebugBus {

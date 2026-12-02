@@ -22,9 +22,10 @@ Because every build is expensive, each step below is meant to get as much as pos
    the Volcengine Maven repository, the Compose exclusions). On the 2 December 2026 SDK release the
    agents re-checked every call against the 6.3.4 reference the same morning.
 2. **Keep the logic out of the SDK.** Anything that can be pure Kotlin is pure Kotlin: globe geometry and
-   quaternions, CSV parsing, great-circle cross-sections and dip fitting, the replay's sound cues and WAV
-   synthesis, and the guided tour's script and player. Those run as JVM unit tests, which are cheap and
-   certain. The SDK-facing code stays thin.
+   quaternions, CSV parsing, great-circle cross-sections, dip fitting and the slice highlight mask, the
+   replay's sound cues and WAV synthesis, and the guided tour's script and player. Those run as JVM unit
+   tests, which are cheap and certain. The SDK-facing code stays thin, and new features reuse SDK calls
+   that are already checked where they can (v0.5's slice highlight only rescales existing markers).
 3. **Get the most out of each build.** `ci/build-headless.sh` keeps going after a failure. It installs
    the Android SDK and Gradle into the cache and downloads the USGS catalogue. Then it runs the unit tests,
    assembles the APK against SDK 6.3.4 and, if that fails, tries again against 6.2.8 so the two error lists
@@ -41,15 +42,18 @@ Because every build is expensive, each step below is meant to get as much as pos
    lays the changed files over it, logs which files are new or changed, and runs the normal build. The
    same files are committed here, so every build can be rebuilt from a commit plus a listed overlay.
 6. **Script the emulator.** The PICO Emulator cannot script hand or eye input, so debug builds accept
-   broadcast commands (`adb shell am broadcast -a com.munimtech.quakesphere.DEBUG --es cmd tour`). The
-   same commands drive automated checks and the demo recording. Release builds ignore them.
+   broadcast commands
+   (`adb shell am broadcast -p com.munimtech.quakesphere -a com.munimtech.quakesphere.DEBUG --es cmd tour`).
+   The same commands drive automated checks and the demo recording. Release builds ignore them. A review
+   in v0.5 caught that the earlier instructions left out `-p`; since Android 8 a broadcast that names no
+   package is not delivered to a manifest receiver, so every scripted command would have been dropped.
 7. **Two apps, one round of fixes.** The sister app [Starhold](https://github.com/munimtechnologies/starhold)
    (the stars within 82 light years, with a time machine) uses only SDK calls that Quakesphere uses.
    One round of compiler fixes therefore serves both.
 
 ## Honest limits
 
-- As of v0.4 the app has not compiled yet. Its first build is queued. This page will record what the
+- As of v0.5 the app has not compiled yet. Its first build is queued. This page will record what the
   compiler said and how many rounds it took.
 - Depths and positions come straight from USGS ComCat; the app shows catalogue locations, not
   relocated ones, and its dip fits are simple straight lines through quakes deeper than 70 km.
