@@ -3,7 +3,8 @@
 # Headless build of Quakesphere in a plain Linux container (no Android Studio, no PICO plugin):
 #   1. install the Android SDK command-line tools and Gradle (cached on /data when writable),
 #   2. bundle the USGS catalogue (every M6+ earthquake since 2000) into the app's assets,
-#   3. run the JVM unit tests and assemble the debug APK against PICO Spatial SDK 6.3.4,
+#   3. run the JVM unit tests (one of them writes a data report and the guided tour's narration)
+#      and assemble the debug APK against PICO Spatial SDK 6.3.4,
 #   4. if that build fails, try again against SDK 6.2.8 so the two error lists can be compared,
 #   5. on any outcome, write logs, the APK, and a javap dump of the PICO SDK API to $OUT.
 # Every stage logs "STAGE <name> rc=<n>" to $OUT/steps.txt and the script keeps going.
@@ -73,6 +74,9 @@ mkdir -p "$OUT/test-results"
 cp -r /tmp/qs/app/build/test-results/testDebugUnitTest/. "$OUT/test-results/" 2>/dev/null
 grep -hoE 'tests="[0-9]+" skipped="[0-9]+" failures="[0-9]+" errors="[0-9]+"' "$OUT"/test-results/*.xml 2>/dev/null | tee -a "$STEPS"
 grep -hE '^(e|w): ' "$OUT/test.txt" > "$OUT/test_compile_messages.txt" 2>/dev/null
+# The data report and tour narration written by CatalogReportTest (absent if the tests did not compile).
+cp /tmp/qs/app/build/quakesphere-data-report.txt "$OUT/data/" 2>/dev/null
+log "STAGE data-report rc=$?"
 
 ( cd /tmp/qs && "$GRADLE" --no-daemon --console=plain :app:assembleDebug ) > "$OUT/build.txt" 2>&1
 RC_B=$?

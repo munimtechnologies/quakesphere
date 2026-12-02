@@ -11,6 +11,8 @@ import com.munimtech.quakesphere.geo.GlobeMath
 import com.munimtech.quakesphere.geo.LatLon
 import com.munimtech.quakesphere.geo.SectionMath
 import com.munimtech.quakesphere.geo.SlabTour
+import com.munimtech.quakesphere.tour.TourPlayer
+import com.munimtech.quakesphere.tour.TourStep
 
 /**
  * All app state. Fields shown in the UI are Compose state; the per-frame animation fields
@@ -37,6 +39,13 @@ class AppState(val catalog: Catalog) {
     /** Cut mode: the next two quakes the user taps define a cross-section through them. */
     var cutMode by mutableStateOf(false)
     var cutFirst by mutableStateOf<Quake?>(null)
+
+    // ---- guided tour (the player is plain; what the panels show is Compose state)
+    var guide: TourPlayer? = null
+    var guideStep by mutableStateOf<TourStep?>(null)
+    var guideIndex by mutableStateOf(0)
+    var guideSize by mutableStateOf(0)
+    var guideProgress by mutableStateOf(0f)
 
     // ---- animation (not Compose state)
     var yaw = 0.0
@@ -109,6 +118,9 @@ class AppState(val catalog: Catalog) {
             if (y != replayYear) replayYear = y
             if (replay >= 1.0) playing = false
         }
+        val p = guide?.progress()?.toFloat() ?: 0f
+        // About 1% steps: enough for a smooth bar without recomposing the panel 30 times a second.
+        if (kotlin.math.abs(guideProgress - p) >= 0.01f || (p == 0f && guideProgress != 0f)) guideProgress = p
     }
 
     companion object {

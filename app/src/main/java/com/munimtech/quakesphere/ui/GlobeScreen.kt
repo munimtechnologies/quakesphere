@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +37,9 @@ import com.munimtech.quakesphere.geo.SectionMath
 import com.munimtech.quakesphere.geo.Sections
 import com.munimtech.quakesphere.geo.SlabTours
 import com.munimtech.quakesphere.scene.GlobeScene
+import com.munimtech.quakesphere.tour.TourPlayer
+import com.munimtech.quakesphere.tour.TourScript
+import com.munimtech.quakesphere.tour.TourStep
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.HorizontalDivider
 import com.pico.spatial.ui.design.Slider
@@ -69,8 +73,8 @@ private val SHORT_DATE_FMT: DateTimeFormatter =
 
 /**
  * The globe volume: the 3D scene (SpatialView) with a floating label on the selected quake, a side Subwindow
- * with the quake card and the controls, and a bottom Toolbar with the time replay and the live feed.
- * Cross-sections open in their own window (SectionWindow), which the user can place next to the globe.
+ * with the guided tour, the quake card and the controls, and a bottom Toolbar with the time replay and the
+ * live feed. Cross-sections open in their own window (SectionWindow), which the user can place next to the globe.
  */
 @Composable
 fun GlobeScreen(modifier: Modifier = Modifier) {
@@ -109,7 +113,7 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
         if (s != null) state.faceSection(s)
     }
 
-    // Animation, filtering and replay-sound loop (main thread; entities are main-thread objects).
+    // Animation, guided tour, filtering and replay-sound loop (main thread; entities are main-thread objects).
     LaunchedEffect(scene) {
         var last = System.nanoTime()
         var lastMin = -1f
@@ -123,8 +127,14 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
         while (isActive) {
             delay(33)
             val now = System.nanoTime()
-            state.tick((now - last) / 1e9)
+            val dt = (now - last) / 1e9
             last = now
+            state.guide?.let { p ->
+                val step = p.tick(dt)
+                if (step != null) showTourStep(step, p, state, scene, showSection)
+                if (!p.running) stopTour(state)
+            }
+            state.tick(dt)
             scene.setRotation(state.yaw, state.pitch)
             if (scene.version != lastVersion) {
                 // Markers were (re)built: force the filters to run again.
@@ -185,7 +195,11 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
                 .pointerInput(scene) {
                     detectSpatialTapGesture(context, TargetEntity.any { e -> GlobeScene.isMarker(e) }) { v ->
                         val q = v.targetEntity?.let { scene.quakeOf(it) }
-                        if (q != null) onQuakeTapped(q, state, scene, showSection)
+                        if (q != null) {
+                            // Tapping a quake means the user has taken over: the tour steps aside.
+                            stopTour(state)
+                            onQuakeTapped(q, state, scene, showSection)
+                        }
                     }
                 }
                 .pointerInput(scene) {
@@ -238,6 +252,9 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
                 Text(if (state.liveMode) "Back to 2000-2026" else "Live: past 7 days")
             }
             if (state.liveStatus.isNotEmpty()) Text(state.liveStatus, fontSize = 14.sp)
+            Button(onClick = { if (state.guideStep == null) startTour(state, scene, showSection) else stopTour(state) }) {
+                Text(if (state.guideStep == null) "Tour" else "End tour")
+            }
         }
     }
 }
@@ -251,6 +268,108 @@ private fun onQuakeTapped(q: Quake, state: AppState, scene: GlobeScene, showSect
         state.cutFirst = q
     } else {
         showSection(SectionMath.through("Your cut", LatLon(first.lat, first.lon), LatLon(q.lat, q.lon)))
+    }
+}
+
+// ------------------------------------------------------------------ guided tour
+
+/** Builds the tour from the catalogue (captions carry the app's own numbers) and shows its first stop. */
+private fun startTour(state: AppState, scene: GlobeScene, showSection: (CrossSection) -> Unit) {
+    // The tour is about the 2000-2026 catalogue, shown in full.
+    state.liveMode = false
+    state.playing = false
+    state.replay = 1.0
+    state.cutMode = false
+    state.cutFirst = null
+    val player = TourPlayer(TourScript.build(state.catalog, state.minMag.toDouble()))
+    val first = player.start()
+    if (first == null) {
+        stopTour(state)
+        return
+    }
+    state.guide = player
+    state.guideSize = player.size
+    showTourStep(first, player, state, scene, showSection)
+}
+
+private fun stopTour(state: AppState) {
+    state.guide?.stop()
+    state.guide = null
+    state.guideStep = null
+    state.guideProgress = 0f
+}
+
+private fun tourMove(state: AppState, scene: GlobeScene, showSection: (CrossSection) -> Unit, forward: Boolean) {
+    val p = state.guide ?: return
+    val step = if (forward) p.next() else p.previous()
+    if (step == null) stopTour(state) else showTourStep(step, p, state, scene, showSection)
+}
+
+/** Applies one stop: selection, slice, depth stretch, facing, replay and spin, then shows its caption. */
+private fun showTourStep(
+    step: TourStep,
+    player: TourPlayer,
+    state: AppState,
+    scene: GlobeScene,
+    showSection: (CrossSection) -> Unit,
+) {
+    if (step.clearSelection) {
+        state.selected = null
+        scene.clearSelection()
+    }
+    step.select?.let {
+        scene.select(it)
+        state.selected = it
+    }
+    step.stretch?.let { state.exaggeration = it }
+    step.section?.let { s ->
+        showSection(s)
+        // Turn to the slice even when the same slice was already open (the store would not change then).
+        state.faceSection(s)
+    }
+    step.face?.let { state.facePoint(it) }
+    if (step.startReplay) {
+        state.startReplay()
+        scene.clearSelection()
+    }
+    step.spin?.let { state.autoSpin = it }
+    state.guideStep = step
+    state.guideIndex = player.index
+    state.guideProgress = 0f
+}
+
+/** The caption card of the running tour, at the top of the side panel. */
+@Composable
+private fun TourCard(state: AppState, scene: GlobeScene, showSection: (CrossSection) -> Unit) {
+    val step = state.guideStep ?: return
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0.07f, 0.12f, 0.20f, 0.92f), RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("Tour · ${state.guideIndex + 1} of ${state.guideSize}", fontSize = 13.sp, color = Color(1.0f, 0.75f, 0.55f))
+        Text(step.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        Text(step.body, fontSize = 16.sp, color = Color.White)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .background(Color(1f, 1f, 1f, 0.15f), RoundedCornerShape(2.dp)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(state.guideProgress.coerceIn(0.01f, 1f))
+                    .height(4.dp)
+                    .background(Color(1.0f, 0.55f, 0.30f, 1f), RoundedCornerShape(2.dp)),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { tourMove(state, scene, showSection, forward = false) }) { Text("Back") }
+            Button(onClick = { tourMove(state, scene, showSection, forward = true) }) { Text("Next") }
+            Button(onClick = { stopTour(state) }) { Text("End tour") }
+        }
     }
 }
 
@@ -283,6 +402,11 @@ private fun SidePanel(state: AppState, scene: GlobeScene, showSection: (CrossSec
         Text("Quakesphere", fontSize = 28.sp, fontWeight = FontWeight.Bold)
         val label = if (state.liveMode) state.liveCatalog?.label ?: "" else state.catalog.label
         Text(label, fontSize = 15.sp)
+        if (state.guideStep != null) {
+            TourCard(state, scene, showSection)
+        } else {
+            Button(onClick = { startTour(state, scene, showSection) }) { Text("Take the 100-second tour") }
+        }
 
         HorizontalDivider()
         val q = state.selected
@@ -309,6 +433,7 @@ private fun SidePanel(state: AppState, scene: GlobeScene, showSection: (CrossSec
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 rowTours.forEach { t ->
                     Button(onClick = {
+                        stopTour(state)
                         state.goTo(t)
                         Sections.named(t.name)?.let(showSection)
                     }) { Text(t.name, fontSize = 14.sp) }
@@ -386,6 +511,7 @@ private fun Legend() {
 }
 
 private fun toggleLive(state: AppState, scene: GlobeScene, scope: CoroutineScope) {
+    stopTour(state)
     if (state.liveMode) {
         state.liveMode = false
         state.selected = null
@@ -424,7 +550,15 @@ private fun runCommand(
         "select" -> scene.selectById(c.arg)?.let { state.selected = it; state.faceQuake(it) }
         "largest" -> state.catalog.largest?.let { scene.select(it); state.selected = it; state.faceQuake(it) }
         "deepest" -> state.catalog.deepest?.let { scene.select(it); state.selected = it; state.faceQuake(it) }
-        "tour" -> SlabTours.all.firstOrNull { it.name.equals(c.arg, ignoreCase = true) }?.let { state.goTo(it) }
+        // adb ... --es cmd tour [--es arg next|back|stop]: the guided tour; no arg starts it from the beginning.
+        // --es arg <region name> turns to one of the sinking-plate regions instead (Tonga-Fiji, Andes, ...).
+        "tour" -> when (c.arg) {
+            "", "start" -> startTour(state, scene, showSection)
+            "next" -> tourMove(state, scene, showSection, forward = true)
+            "back" -> tourMove(state, scene, showSection, forward = false)
+            "stop" -> stopTour(state)
+            else -> SlabTours.all.firstOrNull { it.name.equals(c.arg, ignoreCase = true) }?.let { state.goTo(it) }
+        }
         "section" -> Sections.named(c.arg)?.let(showSection)
         "slicehere" -> state.selected?.let { q ->
             showSection(SectionMath.around("Through M${fmt1(q.mag.toFloat())}", LatLon(q.lat, q.lon), 90.0))

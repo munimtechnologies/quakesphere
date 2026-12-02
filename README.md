@@ -7,12 +7,18 @@ and Indonesia, down to the 660 km boundary where earthquakes stop. Slice through
 window shows the sinking plate side-on, at true scale, with its measured dip. Replay 26 years in 45 seconds
 and every great quake rings from the spot where it struck, lower the deeper it was.
 
-Status: **v0.3, work in progress.** All SDK calls were checked against PICO's API reference (6.2.8 and
+Status: **v0.4, work in progress.** All SDK calls were checked against PICO's API reference (6.2.8 and
 6.3.4) and PICO's Apache-2.0 sample apps. A headless build and unit-test run is queued. The app has
-**not yet compiled or run on the PICO Emulator or a headset**, and this README will say so when it has.
+**not yet compiled or run on the PICO Emulator or a headset**. This README will say so when it has.
 
 ## What it does
 
+- **A guided tour** (about 100 seconds; "Take the tour" in the side window or "Tour" on the toolbar). It
+  walks through the catalogue's own story. First the welcome, then how many quakes are shallow and how many deep. Next come the largest
+  quakes, with their energy compared to a magnitude 7, and a slice through the sinking plate under Tonga
+  with its measured dip. After that, the deepest quake, then Japan and its biggest quake, and finally the replay with sound. Every number in
+  a caption is computed from the bundled catalogue when the tour starts, so it stays true if the data
+  changes. Back, Next and End buttons; tapping a quake ends the tour.
 - **A volume, not a window.** The globe is a wireframe Earth in a volumetric WindowContainer. Each
   earthquake is a glowing dot at its latitude, longitude and depth. Colour shows the depth class
   (shallow <70 km, intermediate 70-300 km, deep 300-700 km) and size shows magnitude.
@@ -32,47 +38,58 @@ Status: **v0.3, work in progress.** All SDK calls were checked against PICO's AP
   globe. Pitch falls with depth (eight steps over two and a half octaves, 0 to 700 km), so a burst of
   deep quakes under Tonga sounds different from a shallow sequence off Japan. The tones are synthesised
   in the app; there are no audio files.
-- **Side window** (Subwindow): the selected quake, filters, slices, depth stretch, spin and sound.
-- **Toolbar**: replay 2000 to now in 45 seconds, and a **live** view of the past 7 days of M2.5+
-  quakes from the public USGS feed.
+- **Side window** (Subwindow): the tour, the selected quake, filters, slices, depth stretch, spin and sound.
+- **Toolbar**: replay 2000 to now in 45 seconds, a **live** view of the past 7 days of M2.5+ quakes from
+  the public USGS feed, and the tour.
 - **Works offline.** The 2000-2026 catalogue is bundled with the app. Only the live view needs a network.
 
 ## Build (headless, no Android Studio)
 
     ci/build-headless.sh        # SRC=<repo> OUT=<dir>: installs SDK + Gradle 8.10.2, fetches the
                                 # USGS catalogue into app/src/main/assets, runs unit tests, builds the APK
+    ci/overlay-build.sh         # BASE_SHA=<commit> OVERLAY=<dir>: the same, on this repo at a commit
+                                # plus a folder of changed files (see docs/agentic-workflow.md)
 
 or with a local Android SDK and Gradle 8.10.2+: `gradle :app:testDebugUnitTest :app:assembleDebug`.
 The PICO Spatial SDK resolves from PICO's public Maven repository
 (`https://artifact.bytedance.com/repository/Volcengine`). Toolchain versions match PICO's SpatialUI
 sample (AGP 8.8.2, Kotlin 2.0.0, SDK BOM 6.3.4). `-PspatialBom=6.2.8` builds against the previous SDK.
 
-Unit tests (JVM, no device): CSV parsing, globe geometry, quaternions, tour angles, depth classes, label
+Unit tests (JVM, no device): CSV parsing, globe geometry, quaternions, region angles, depth classes, label
 placement, the cross-section maths (great-circle projection, date-line crossing, slice selection, dip
-fitting), and the replay sound (depth bands, pitch steps, WAV encoding, which quakes ring each frame).
+fitting), the replay sound (depth bands, pitch steps, WAV encoding, which quakes ring each frame), and the
+guided tour (every caption checked against a hand-made catalogue whose numbers are worked out by hand,
+plus the player's clock). When the real catalogue is present, `CatalogReportTest` writes
+`app/build/quakesphere-data-report.txt`: counts, the largest and deepest quakes, what each preset slice
+holds, and the tour exactly as narrated.
 
 ## Test on the PICO Emulator
 
     pico-cli app install app/build/outputs/apk/debug/app-debug.apk
+    adb shell am broadcast -a com.munimtech.quakesphere.DEBUG --es cmd tour
+    adb shell am broadcast -a com.munimtech.quakesphere.DEBUG --es cmd tour --es arg next
     adb shell am broadcast -a com.munimtech.quakesphere.DEBUG --es cmd section --es arg Tonga-Fiji
     adb shell am broadcast -a com.munimtech.quakesphere.DEBUG --es cmd deepest
-    adb shell am broadcast -a com.munimtech.quakesphere.DEBUG --es cmd slicehere
     adb shell am broadcast -a com.munimtech.quakesphere.DEBUG --es cmd replay
 
-The emulator cannot script hand input, so debug builds accept these commands: `select <usgs-id>`,
-`largest`, `deepest`, `tour <name>`, `section <name>`, `slicehere`, `cut <id1>,<id2>`, `scale <0.5-1.6>`,
-`replay`, `pause`, `live`, `minmag <m>`, `stretch <1-5>`, `spin on|off`, `sound on|off`, `clear`.
-Release builds ignore them.
+The emulator cannot script hand input, so debug builds accept these commands: `tour` (guided tour;
+`--es arg next|back|stop`, or a region name such as `Andes` to turn to it), `select <usgs-id>`, `largest`,
+`deepest`, `section <name>`, `slicehere`, `cut <id1>,<id2>`, `scale <0.5-1.6>`, `replay`, `pause`, `live`,
+`minmag <m>`, `stretch <1-5>`, `spin on|off`, `sound on|off`, `clear`. Release builds ignore them.
 
 ## How it was made
 
 Quakesphere is made with AI agents (Claude) working for MV2 of Munim, Inc. An agent read PICO's public
 API reference and Apache-2.0 samples, wrote the code and unit tests, and builds the APK in a sealed Linux
 container. Each iteration reads the compiler output and a `javap` dump of the SDK's real API and fixes the
-code. No human has written or reviewed the code yet.
+code. No human has written or reviewed the code yet. The full process, including its limits, is in
+[docs/agentic-workflow.md](docs/agentic-workflow.md).
 
 ## Changelog
 
+- **0.4.0** (2026-12-02): guided tour built from the catalogue's own numbers (8 stops, about 100 s), with
+  a caption card, progress bar and Back/Next/End; `tour` debug command drives it; a catalogue report
+  test that prints the tour narration; overlay builds (`ci/overlay-build.sh`); agentic-workflow notes.
 - **0.3.0** (2026-12-02): moved to PICO Spatial SDK 6.3.4 (released 2026-12-02); floating label on the
   selected quake (AttachmentPanel + LookAt); depth-pitched spatial sound in the replay
   (ObjectAudioComponent, synthesised WAV tones); the cross-section fills in during the replay; app icon;
