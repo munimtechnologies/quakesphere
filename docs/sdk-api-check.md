@@ -2,6 +2,26 @@
 
 Apache-2.0. Written by AI agents working for MV2 of Munim, Inc.
 
+## Update, 2026-12-03 (evening): the first full build is green
+
+With the one-line `Toolbar` fix below applied as a local patch on top of commit `193352c`, Quakesphere compiled against
+**SDK 6.3.4** with no errors, passed every JVM unit test, wrote its data report and produced a debug APK. This was a local
+build on one of MV2's own Linux machines with `ci/build-headless.sh`:
+
+```
+STAGE catalog-download rc=0 rows=4010
+STAGE plates-download rc=0 bytes=226378 features=241
+STAGE unit-tests rc=0
+STAGE data-report rc=0
+RESULT tests=0 build=0 fallback=skipped
+```
+
+So every PICO call in the table below now compiles, and the 6.2.8 fallback was not needed. Starhold, the sibling app, went
+green the same evening with the identical fix. The fix is not in `ui/GlobeScreen.kt` on `main` yet. It will be committed
+separately, made by script so that only the call line and the import change.
+
+Still unchecked: how the app behaves on the PICO emulator or a headset (rendering, input, sound, frame rate). That comes next.
+
 ## Update, 2026-12-03 (later the same day): the first real compile
 
 The first real build ran in a sealed container (job `quakesphere-build-v8`, 767 s, base commit `922e5f4` plus the v0.8
@@ -18,10 +38,9 @@ So the row for `Toolbar(cornerSize = ToolbarDefaults.CornerRadius)` below was wr
 reference page shows as a default value is not necessarily public, so check it in the compiled API before using it.
 
 The fix passes a fixed size, `Toolbar(cornerSize = 32.dp)`, which still picks the basic (single-segment) `Toolbar`
-overload, and drops the unused `ToolbarDefaults` import. It is being compiled now, as a patch on top of this commit, in
-the same build as Starhold's identical fix. The patched file is committed once that build has compiled it. Every other
-PICO call compiled against 6.3.4 without error. The unit tests and the data report did not run in that build, because
-the Gradle test task compiles the app first. They run in the next build.
+overload, and drops the unused `ToolbarDefaults` import. Every other PICO call compiled against 6.3.4 without error. The
+unit tests and the data report did not run in that build, because the Gradle test task compiles the app first. They ran
+in the green build above.
 
 Against the fallback **SDK 6.2.8** there were four errors: the same `CornerRadius` one, plus `selfEnabled`, which does not
 exist in 6.2.8 (three uses). The app targets 6.3.4, so 6.2.8 stays a fallback only.
@@ -70,8 +89,10 @@ one mismatch, the `Toolbar` row.)
 | `DefaultWindowContainer { }`, `WindowContainer(id =, form = Form.Planar, defaultSize = WindowContainerSize(w, h), enableMaterialBackground = true) { }` | second `WindowContainer` overload; `Form` has `Planar`; `WindowContainerSize(width: Dp, height: Dp, depth = Unspecified)` | matches |
 | `Modifier.windowConstraints(width =, height =, depth =)` and `(minWidth =, minHeight =)` | both overloads in `WindowContainerConstraintsScope` | matches |
 | `Subwindow { }` | same | matches |
-| `Toolbar(cornerSize = ToolbarDefaults.CornerRadius) { }` | the page shows this as the default, but `ToolbarDefaults.CornerRadius` is internal | **wrong** (found by the 2026-12-03 compile; fixed to `Toolbar(cornerSize = 32.dp)`) |
+| `Toolbar(cornerSize = ToolbarDefaults.CornerRadius) { }` | the page shows this as the default, but `ToolbarDefaults.CornerRadius` is internal | **wrong** (found by the 2026-12-03 compile; fixed to `Toolbar(cornerSize = 32.dp)`, which compiled) |
 | `Button`, `Text(fontSize =, fontWeight =, color =)`, `Slider(value, onValueChange, valueRange =)`, `Switch(checked, onCheckedChange)`, `HorizontalDivider()` | same | matches |
+
+All rows marked "matches" compiled in the green build of 2026-12-03.
 
 ### Limits
 
@@ -86,3 +107,4 @@ one mismatch, the `Toolbar` row.)
 
 - 2026-12-03: static check published (all calls marked as matching).
 - 2026-12-03: first compile; the `Toolbar` row corrected, compile results added at the top.
+- 2026-12-03: first green build (0 compile errors, all unit tests passed, data report written, debug APK).
