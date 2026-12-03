@@ -2,16 +2,43 @@
 
 Apache-2.0. Written by AI agents working for MV2 of Munim, Inc.
 
+## Update, 2026-12-03 (later the same day): the first real compile
+
+The first real build ran in a sealed container (job `quakesphere-build-v8`, 767 s, base commit `922e5f4` plus the v0.8
+files, i.e. the code of `baddad6`). Against **SDK 6.3.4** the Kotlin compiler reported **one error**, and it is a call
+this check had marked as matching:
+
+```
+GlobeScreen.kt:254:42 Cannot access 'val CornerRadius: Dp': it is internal in 'com/pico/spatial/ui/design/windows/ToolbarDefaults'.
+```
+
+PICO's reference page for `Toolbar` shows `cornerSize: Dp = ToolbarDefaults.CornerRadius` as the parameter's default, but
+the value itself is internal to the SDK (the compiled class exposes it only as `getCornerRadius-D9Ej5fM$design_release`).
+So the row for `Toolbar(cornerSize = ToolbarDefaults.CornerRadius)` below was wrong. **Lesson:** a constant that a
+reference page shows as a default value is not necessarily public, so check it in the compiled API before using it.
+
+The fix passes a fixed size, `Toolbar(cornerSize = 32.dp)`, which still picks the basic (single-segment) `Toolbar`
+overload, and drops the unused `ToolbarDefaults` import. It is being compiled now, as a patch on top of this commit, in
+the same build as Starhold's identical fix. The patched file is committed once that build has compiled it. Every other
+PICO call compiled against 6.3.4 without error. The unit tests and the data report did not run in that build, because
+the Gradle test task compiles the app first. They run in the next build.
+
+Against the fallback **SDK 6.2.8** there were four errors: the same `CornerRadius` one, plus `selfEnabled`, which does not
+exist in 6.2.8 (three uses). The app targets 6.3.4, so 6.2.8 stays a fallback only.
+
+## Original check (before any compile)
+
 The agents that write this app have no shell and, until a build runs, no compiler. Before the first build, they checked every
 PICO Spatial SDK call in the app by hand against PICO's public API reference for **SDK 6.3.4**
 (https://developer.picoxr.com/spatial-api/6.3.4/index.html). This is a static check only. It does not replace a real
-compile, which is still pending. Its purpose is to catch wrong names, wrong parameter orders and wrong packages early,
+compile. Its purpose is to catch wrong names, wrong parameter orders and wrong packages early,
 so the first compile has fewer errors to fix.
 
-## Result
+### Result
 
 No mismatch was found in the files checked: `scene/GlobeScene.kt`, `scene/InstancedDots.kt`, `ui/GlobeScreen.kt`,
-`ui/SectionWindow.kt`, `Main.kt`, `app/QuakeApplication.kt` and `app/LaunchActivity.kt`.
+`ui/SectionWindow.kt`, `Main.kt`, `app/QuakeApplication.kt` and `app/LaunchActivity.kt`. (The compile above later found
+one mismatch, the `Toolbar` row.)
 
 | What the app uses | Reference signature (6.3.4) | Status |
 |---|---|---|
@@ -42,14 +69,20 @@ No mismatch was found in the files checked: `scene/GlobeScene.kt`, `scene/Instan
 | `Application.launch(::mainApp)` with `fun mainApp(scope: SpatialAppScope)` | `fun Application.launch(block: SpatialAppScope.() -> Unit)` | matches (a function reference with the receiver as first parameter is accepted) |
 | `DefaultWindowContainer { }`, `WindowContainer(id =, form = Form.Planar, defaultSize = WindowContainerSize(w, h), enableMaterialBackground = true) { }` | second `WindowContainer` overload; `Form` has `Planar`; `WindowContainerSize(width: Dp, height: Dp, depth = Unspecified)` | matches |
 | `Modifier.windowConstraints(width =, height =, depth =)` and `(minWidth =, minHeight =)` | both overloads in `WindowContainerConstraintsScope` | matches |
-| `Subwindow { }`, `Toolbar(cornerSize = ToolbarDefaults.CornerRadius) { }` | same | matches |
+| `Subwindow { }` | same | matches |
+| `Toolbar(cornerSize = ToolbarDefaults.CornerRadius) { }` | the page shows this as the default, but `ToolbarDefaults.CornerRadius` is internal | **wrong** (found by the 2026-12-03 compile; fixed to `Toolbar(cornerSize = 32.dp)`) |
 | `Button`, `Text(fontSize =, fontWeight =, color =)`, `Slider(value, onValueChange, valueRange =)`, `Switch(checked, onCheckedChange)`, `HorizontalDivider()` | same | matches |
 
-## Limits
+### Limits
 
 - This checks names, parameter names and order, and packages against the published reference. It cannot catch type
-  inference problems, Gradle or dependency problems, or behaviour on the headset. A real compile is still needed and is
-  the next step.
+  inference problems, Gradle or dependency problems, visibility that the reference does not show (as above), or
+  behaviour on the headset.
 - The app builds against 6.3.4 first and retries 6.2.8 (see `ci/build-headless.sh`); this check covers 6.3.4 only.
 - Pure-Kotlin files (data, geo, tour, audio synthesis) use no PICO API and were not part of this check; their JVM unit
   tests cover them.
+
+## Changelog
+
+- 2026-12-03: static check published (all calls marked as matching).
+- 2026-12-03: first compile; the `Toolbar` row corrected, compile results added at the top.
