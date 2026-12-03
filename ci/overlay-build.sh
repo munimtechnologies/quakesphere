@@ -8,7 +8,7 @@
 #   OVERLAY    folder holding the changed files at their repo paths (default /work)
 set -u
 BASE_REPO=${BASE_REPO:-munimtechnologies/quakesphere}
-BASE_SHA=${BASE_SHA:-ac4ac5097a36ae35093bbc5e0a268ed270c7c785}
+BASE_SHA=${BASE_SHA:-922e5f45ce0a96aa0d3a9c7fa5842efd4e987da3}
 OVERLAY=${OVERLAY:-/work}
 OUT=${OUT:-/out}
 mkdir -p "$OUT"

@@ -2,7 +2,8 @@
 # Copyright 2026 Munim, Inc. Licensed under the Apache License, Version 2.0 (Apache-2.0).
 # Headless build of Quakesphere in a plain Linux container (no Android Studio, no PICO plugin):
 #   1. install the Android SDK command-line tools and Gradle (cached on /data when writable),
-#   2. bundle the USGS catalogue (every M6+ earthquake since 2000) into the app's assets,
+#   2. bundle the USGS catalogue (every M6+ earthquake since 2000) and the PB2002 plate boundaries into the
+#      app's assets,
 #   3. run the JVM unit tests (one of them writes a data report and the guided tour's narration)
 #      and assemble the debug APK against PICO Spatial SDK 6.3.4,
 #   4. if that build fails, try again against SDK 6.2.8 so the two error lists can be compared,
@@ -26,6 +27,9 @@ GRADLE_VER=8.10.2
 GRADLE="$CACHE/gradle-$GRADLE_VER/bin/gradle"
 CMDLINE_ZIP=commandlinetools-linux-11076708_latest.zip
 CAT_END=${CAT_END:-2026-12-02}
+# PB2002 plate boundaries (Bird 2003) as GeoJSON, pinned to a commit of github.com/fraxen/tectonicplates
+# (ODC-By 1.0; credit Hugo Ahlenius, Nordpil and Peter Bird).
+PLATES_SHA=${PLATES_SHA:-339b0c56563c118307b1f4542703047f5f698fae}
 java -version 2>&1 | head -1 | tee -a "$STEPS"
 
 # --- toolchain ---
@@ -65,6 +69,20 @@ else
 fi
 mkdir -p "$OUT/data" && cp "$CAT" "$OUT/data/" 2>/dev/null
 sha256sum "$CAT" 2>/dev/null | tee -a "$STEPS"
+
+# --- data: PB2002 plate boundaries (optional: without them the app shows no boundaries) ---
+PLATES="$ASSETS/pb2002_boundaries.json"
+if [ -s "$SRC/app/src/main/assets/pb2002_boundaries.json" ]; then
+  log "STAGE plates-bundled-in-repo rc=0"
+else
+  curl -fsSL --retry 3 -o "$PLATES" \
+    "https://raw.githubusercontent.com/fraxen/tectonicplates/$PLATES_SHA/GeoJSON/PB2002_boundaries.json"
+  RC_P=$?
+  # A failed download must not leave a broken file in the APK.
+  if [ "$RC_P" != "0" ] || ! grep -q '"FeatureCollection"' "$PLATES" 2>/dev/null; then rm -f "$PLATES"; fi
+  log "STAGE plates-download rc=$RC_P bytes=$(wc -c < "$PLATES" 2>/dev/null || echo 0) features=$(grep -o '"Feature"' "$PLATES" 2>/dev/null | wc -l)"
+fi
+[ -f "$PLATES" ] && cp "$PLATES" "$OUT/data/" && sha256sum "$PLATES" | tee -a "$STEPS"
 
 # --- tests + build (primary: SDK 6.3.4 from gradle.properties) ---
 ( cd /tmp/qs && "$GRADLE" --no-daemon --console=plain :app:testDebugUnitTest ) > "$OUT/test.txt" 2>&1

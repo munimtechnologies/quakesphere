@@ -6,6 +6,7 @@ import android.net.Uri
 import android.util.Log
 import com.munimtech.quakesphere.audio.Tones
 import com.munimtech.quakesphere.data.Quake
+import com.munimtech.quakesphere.geo.BoundaryDot
 import com.munimtech.quakesphere.geo.CrossSection
 import com.munimtech.quakesphere.geo.DepthClass
 import com.munimtech.quakesphere.geo.GlobeMath
@@ -36,17 +37,19 @@ import java.io.File
 import kotlin.math.roundToInt
 
 /**
- * The 3D content of the volume: a wireframe Earth, a faint shell at the 660 km boundary,
- * one glowing dot per earthquake at its true (or exaggerated) depth, a selection halo with a floating
- * label, the outline of the current cross-section cut, a small pool of positional sound emitters for the
- * replay, and a pedestal the user grabs to turn the globe. While a cut is open, the quakes inside it are
- * drawn larger and every quake outside it fades to a faint ghost, so the sinking plate stands out on the
- * globe itself and not only in the section window. Every method must run on the main thread.
+ * The 3D content of the volume: a wireframe Earth, a faint shell at the 660 km boundary, the tectonic plate
+ * boundaries traced on the surface (PB2002; magenta where one plate sinks under another), one glowing dot per
+ * earthquake at its true (or exaggerated) depth, a selection halo with a floating label, the outline of the
+ * current cross-section cut, a small pool of positional sound emitters for the replay, and a pedestal the
+ * user grabs to turn the globe. While a cut is open, the quakes inside it are drawn larger and every quake
+ * outside it fades to a faint ghost, so the sinking plate stands out on the globe itself and not only in the
+ * section window. Every method must run on the main thread.
  *
  * Two ways to draw the dots (see [RenderPlan]): GPU instances, a few batches for thousands of dots, with a
  * small pool of invisible tap targets on the largest dots on show (the default from v0.7); or one entity per
  * quake, each with its own collider (v0.6 and earlier). If instancing fails at runtime the scene falls back to
  * entities by itself; `adb ... --es cmd render --es arg entities|instanced` switches by hand for comparison.
+ * The plate boundaries (a few thousand dots) are only drawn as instances; in entity mode they are left out.
  */
 class GlobeScene {
     companion object {
@@ -70,6 +73,10 @@ class GlobeScene {
         private const val CUT_DOTS = 2 * CUT_ARC_DOTS + 2 * CUT_POST_DOTS
         private const val CUT_DOT_R = 0.0022f
         private const val CUT_FLOOR_KM = 700.0
+
+        /** Plate-boundary dots: radius (metres) and how far above the surface they sit (fraction of R). */
+        private const val PLATE_DOT_R = 0.0011f
+        private const val PLATE_LIFT = 1.004
 
         /** Size of a marker inside the open cut, relative to its normal size. */
         private const val CUT_HIGHLIGHT = 1.8f
@@ -97,6 +104,7 @@ class GlobeScene {
     private val liveRoot = Entity().apply { setName("live-root") }
     private val cutRoot = Entity().apply { setName("cut-root") }
     private val pickRoot = Entity().apply { setName("pick-root") }
+    private val plateRoot = Entity().apply { setName("plate-root") }
 
     private val meshCache = HashMap<Int, MeshResource>()
     private val shapeCache = HashMap<Int, ShapeResource>()
@@ -136,6 +144,13 @@ class GlobeScene {
     private var cutLayer: InstancedDots? = null
     private var cut: CrossSection? = null
 
+    /** Plate boundaries: the dots to draw, and two batches (ordinary boundaries, subduction zones). */
+    private var plateDots: List<BoundaryDot> = emptyList()
+    private var plateLayers: List<InstancedDots> = emptyList()
+    private var platesWanted = true
+    private val plateMaterial: PhysicallyBasedMaterial
+    private val subductionMaterial: PhysicallyBasedMaterial
+
     private val pickers = ArrayList<Entity>()
     private val pickerKeys = ArrayList<Int>()
     private var pickDirty = false
@@ -158,6 +173,7 @@ class GlobeScene {
         root.addChild(liveRoot)
         root.addChild(cutRoot)
         root.addChild(pickRoot)
+        root.addChild(plateRoot)
         liveRoot.enabled = false
         cutRoot.enabled = false
 
@@ -187,6 +203,19 @@ class GlobeScene {
         cutMaterial = PhysicallyBasedMaterial.create(BlendingMode.FADE).apply {
             setBaseColor(Color4(1f, 1f, 1f, 1f))
             setEmissiveColor(Color4(0.9f, 0.9f, 0.9f, 1f))
+            setOpacity(0.85f)
+        }
+
+        // Boundaries: a pale green-white line for ridges and transforms, magenta where a plate sinks. Neither
+        // colour is used for a depth class (orange, yellow, blue), so a boundary never reads as a quake.
+        plateMaterial = PhysicallyBasedMaterial.create(BlendingMode.FADE).apply {
+            setBaseColor(Color4(0.62f, 1.0f, 0.80f, 1f))
+            setEmissiveColor(Color4(0.50f, 0.85f, 0.66f, 1f))
+            setOpacity(0.7f)
+        }
+        subductionMaterial = PhysicallyBasedMaterial.create(BlendingMode.FADE).apply {
+            setBaseColor(Color4(0.95f, 0.38f, 1.0f, 1f))
+            setEmissiveColor(Color4(0.80f, 0.30f, 0.85f, 1f))
             setOpacity(0.85f)
         }
 
@@ -354,6 +383,7 @@ class GlobeScene {
                 for (s in sets) s.teardown()
                 for (s in sets) s.buildEntities()
                 layoutCut()
+                layoutPlates()
                 return
             }
         }
@@ -371,6 +401,7 @@ class GlobeScene {
         if (!on) hidePickers()
         rebuild(null)
         layoutCut()
+        layoutPlates()
         selected?.let { showHalo(it) }
         version++
         Log.i(TAG, "render mode: ${renderSummary()}")
@@ -382,9 +413,10 @@ class GlobeScene {
         val shown = (if (liveMode) liveSet else catalogSet).shown.count { it }
         return if (instanced) {
             val batches = sets.sumOf { it.batches() } + if ((cutLayer?.size ?: 0) > 0) 1 else 0
-            "GPU instances: $shown dots in $batches batches, ${pickers.count { it.selfEnabled }} tap targets"
+            "GPU instances: $shown dots in $batches batches, ${pickers.count { it.selfEnabled }} tap targets" +
+                (if (plateLayers.isNotEmpty()) ", plate boundaries ${plateDotsDrawn()} dots in ${plateLayers.size} batches" else "")
         } else {
-            "one entity per quake: $shown dots"
+            "one entity per quake: $shown dots" + (if (plateDots.isNotEmpty()) " (plate boundaries need instancing; hidden)" else "")
         }
     }
 
@@ -457,6 +489,68 @@ class GlobeScene {
             setOpacity(opacity)
             setPolygonFillMode(PolygonFillMode.LINE)
         }
+
+    // ---------------------------------------------------------------- plate boundaries
+
+    /** The boundary dots to trace on the surface (from [com.munimtech.quakesphere.geo.Plates.dots]). */
+    fun setPlates(dots: List<BoundaryDot>) {
+        plateDots = dots
+        layoutPlates()
+    }
+
+    /** Shows or hides the plate boundaries (side-panel switch, debug command `plates`). */
+    fun setPlatesVisible(on: Boolean) {
+        platesWanted = on
+        plateRoot.enabled = on && plateLayers.isNotEmpty()
+    }
+
+    /** True when boundaries are loaded and drawn (instanced mode only). */
+    val platesDrawn: Boolean get() = plateLayers.isNotEmpty()
+
+    private fun plateDotsDrawn(): Int = plateLayers.sumOf { it.size }
+
+    /**
+     * Builds the two boundary batches in instanced mode (a few thousand dots, two draw calls); in entity mode
+     * removes them, since one entity per boundary dot would be far over PICO's budget. Any failure leaves the
+     * globe without boundaries and the rest of the scene untouched.
+     */
+    private fun layoutPlates() {
+        for (l in plateLayers) {
+            try {
+                l.destroy()
+            } catch (t: Throwable) {
+                Log.w(TAG, "could not remove a plate batch", t)
+                try {
+                    l.entity.enabled = false
+                } catch (t2: Throwable) {
+                    Log.w(TAG, "could not hide a plate batch", t2)
+                }
+            }
+        }
+        plateLayers = emptyList()
+        if (!instanced || plateDots.isEmpty()) {
+            plateRoot.enabled = false
+            return
+        }
+        try {
+            val other = InstancedDots("plates-boundary", unitMesh(), plateMaterial, plateRoot)
+            val sub = InstancedDots("plates-subduction", unitMesh(), subductionMaterial, plateRoot)
+            plateLayers = listOf(other, sub)
+            val k = PLATE_DOT_R / UNIT_R
+            val size = Vector3(k, k, k)
+            val r = R.toDouble() * PLATE_LIFT
+            plateDots.forEachIndexed { i, d ->
+                val p = GlobeMath.position(d.lat, d.lon, 0.0, r, 1.0)
+                val t = Transform(Vector3(p[0].toFloat(), p[1].toFloat(), p[2].toFloat()), NO_TURN, size)
+                (if (d.subduction) sub else other).put("p$i", t)
+            }
+            plateRoot.enabled = platesWanted
+            Log.i(TAG, "plate boundaries: ${plateDots.size} dots (${plateDots.count { it.subduction }} subduction)")
+        } catch (t: Throwable) {
+            Log.w(TAG, "plate boundaries unavailable", t)
+            plateRoot.enabled = false
+        }
+    }
 
     // ---------------------------------------------------------------- tap targets (instanced mode)
 

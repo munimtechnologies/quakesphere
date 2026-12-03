@@ -9,6 +9,7 @@ import com.munimtech.quakesphere.data.Quake
 import com.munimtech.quakesphere.geo.CrossSection
 import com.munimtech.quakesphere.geo.GlobeMath
 import com.munimtech.quakesphere.geo.LatLon
+import com.munimtech.quakesphere.geo.PlateBoundary
 import com.munimtech.quakesphere.geo.SectionMath
 import com.munimtech.quakesphere.geo.SlabTour
 import com.munimtech.quakesphere.tour.TourPlayer
@@ -35,6 +36,12 @@ class AppState(val catalog: Catalog) {
 
     /** Replay sound: each M7+ quake plays a tone from its place on the globe, pitched by depth. */
     var soundOn by mutableStateOf(true)
+
+    /** Tectonic plate boundaries (PB2002), loaded once at start; empty when the bundled file is missing. */
+    var plates: List<PlateBoundary> = emptyList()
+
+    /** Whether the plate boundaries are traced on the globe. */
+    var platesOn by mutableStateOf(true)
 
     /** Cut mode: the next two quakes the user taps define a cross-section through them. */
     var cutMode by mutableStateOf(false)

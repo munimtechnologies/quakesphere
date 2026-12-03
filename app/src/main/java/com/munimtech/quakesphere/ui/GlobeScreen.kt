@@ -29,11 +29,14 @@ import androidx.compose.ui.unit.sp
 import com.munimtech.quakesphere.app.DebugBus
 import com.munimtech.quakesphere.app.DebugCommand
 import com.munimtech.quakesphere.audio.ReplayCues
+import com.munimtech.quakesphere.data.PlateRepository
 import com.munimtech.quakesphere.data.Quake
 import com.munimtech.quakesphere.data.QuakeRepository
 import com.munimtech.quakesphere.geo.CrossSection
 import com.munimtech.quakesphere.geo.DepthClass
 import com.munimtech.quakesphere.geo.LatLon
+import com.munimtech.quakesphere.geo.PlateBoundary
+import com.munimtech.quakesphere.geo.Plates
 import com.munimtech.quakesphere.geo.SectionMath
 import com.munimtech.quakesphere.geo.Sections
 import com.munimtech.quakesphere.geo.SlabTours
@@ -72,6 +75,10 @@ private val DATE_FMT: DateTimeFormatter =
 private val SHORT_DATE_FMT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US).withZone(ZoneOffset.UTC)
 
+/** Colours of the boundary dots in the scene (GlobeScene), repeated in the legend. */
+private val BOUNDARY_COLOUR = Color(0.62f, 1.0f, 0.80f)
+private val SUBDUCTION_COLOUR = Color(0.95f, 0.38f, 1.0f)
+
 /**
  * The globe volume: the 3D scene (SpatialView) with a floating label on the selected quake, a side Subwindow
  * with the guided tour, the quake card and the controls, and a bottom Toolbar with the time replay and the
@@ -82,7 +89,7 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val navigator = LocalSpatialNavigator.current
     val catalog = remember { QuakeRepository.loadBundled(context) }
-    val state = remember { AppState(catalog) }
+    val state = remember { AppState(catalog).also { it.plates = PlateRepository.loadBundled(context) } }
     val scene = remember { GlobeScene() }
     val scope = rememberCoroutineScope()
     // How the dots are drawn right now (GPU instances or one entity each), refreshed about once a second.
@@ -115,6 +122,7 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
         scene.setCut(s)
         if (s != null) state.faceSection(s)
     }
+    LaunchedEffect(state.platesOn) { scene.setPlatesVisible(state.platesOn) }
 
     // Animation, guided tour, filtering and replay-sound loop (main thread; entities are main-thread objects).
     LaunchedEffect(scene) {
@@ -229,6 +237,8 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
                 },
             initial = { content, _ ->
                 scene.setCatalog(catalog.quakes)
+                scene.setPlates(Plates.dots(state.plates))
+                scene.setPlatesVisible(state.platesOn)
                 scene.attachLabel(labelPanel)
                 scene.loadSound(context)
                 content.addEntity(scene.root)
@@ -426,9 +436,9 @@ private fun SidePanel(state: AppState, scene: GlobeScene, showSection: (CrossSec
                 "Tap a dot to read about that earthquake. Grab the base to turn the Earth; pinch with two hands to resize it.",
                 fontSize = 16.sp,
             )
-            Legend()
+            Legend(state.plates.isNotEmpty())
         } else {
-            QuakeCard(q)
+            QuakeCard(q, state.plates)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { state.faceQuake(q) }) { Text("Turn to it") }
                 Button(onClick = {
@@ -481,6 +491,15 @@ private fun SidePanel(state: AppState, scene: GlobeScene, showSection: (CrossSec
         }
         Text("Depth stretch: ${fmt1(state.exaggeration)}x (1x = true scale)", fontSize = 15.sp)
         Slider(value = state.exaggeration, onValueChange = { state.exaggeration = it }, valueRange = 1f..5f)
+        if (state.plates.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Switch(checked = state.platesOn, onCheckedChange = { state.platesOn = it })
+                Text(
+                    if (scene.platesDrawn || !state.platesOn) "Plate boundaries" else "Plate boundaries (need GPU instancing; not drawn)",
+                    fontSize = 15.sp,
+                )
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Switch(checked = state.autoSpin, onCheckedChange = { state.autoSpin = it })
             Text("Slow spin", fontSize = 15.sp)
@@ -493,30 +512,44 @@ private fun SidePanel(state: AppState, scene: GlobeScene, showSection: (CrossSec
         HorizontalDivider()
         if (renderInfo.isNotEmpty()) Text("Drawing: $renderInfo", fontSize = 12.sp, color = Color(0.70f, 0.76f, 0.85f, 1f))
         Text(
-            "Data: USGS ComCat (public domain). Made with AI agents working for MV2, Munim, Inc. Apache-2.0.",
+            "Data: USGS ComCat (public domain)." +
+                (if (state.plates.isNotEmpty()) " " + PlateRepository.CREDIT else "") +
+                " Made with AI agents working for MV2, Munim, Inc. Apache-2.0.",
             fontSize = 12.sp,
         )
     }
 }
 
 @Composable
-private fun QuakeCard(q: Quake) {
+private fun QuakeCard(q: Quake, plates: List<PlateBoundary>) {
     val c = DepthClass.of(q.depthKm)
+    val near = remember(q, plates) { Plates.nearest(LatLon(q.lat, q.lon), plates) }
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("M${fmt1(q.mag.toFloat())}", fontSize = 30.sp, fontWeight = FontWeight.Bold)
         Text(q.place.ifEmpty { "Unnamed region" }, fontSize = 17.sp)
         Text(DATE_FMT.format(Instant.ofEpochMilli(q.timeMillis)), fontSize = 15.sp)
         Text("${q.depthKm.toInt()} km deep: ${c.label}", fontSize = 15.sp, color = Color(c.r, c.g, c.b))
         Text(c.blurb, fontSize = 14.sp)
+        if (near != null) {
+            Text(
+                Plates.cardLine(near),
+                fontSize = 14.sp,
+                color = if (near.boundary.subduction) SUBDUCTION_COLOUR else BOUNDARY_COLOUR,
+            )
+        }
         Text("USGS event ${q.id}", fontSize = 12.sp)
     }
 }
 
 @Composable
-private fun Legend() {
+private fun Legend(withPlates: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         DepthClass.entries.forEach { c ->
             Text("● ${c.label}", fontSize = 15.sp, color = Color(c.r, c.g, c.b))
+        }
+        if (withPlates) {
+            Text("· · · Plate boundary", fontSize = 15.sp, color = BOUNDARY_COLOUR)
+            Text("· · · Subduction zone: one plate sinks under another", fontSize = 15.sp, color = SUBDUCTION_COLOUR)
         }
         Text("The faint inner shell marks the 660 km boundary, below which earthquakes stop.", fontSize = 13.sp)
     }
@@ -599,6 +632,8 @@ private fun runCommand(
         "stretch" -> c.arg.toFloatOrNull()?.let { state.exaggeration = it.coerceIn(1f, 5f) }
         "spin" -> state.autoSpin = c.arg != "off"
         "sound" -> state.soundOn = c.arg != "off"
+        // adb ... --es cmd plates --es arg off: hide the plate boundaries (shown by default).
+        "plates" -> state.platesOn = c.arg != "off"
         "clear" -> { state.selected = null; scene.clearSelection() }
         // --es arg entities|instanced: draw the dots as one entity each (v0.6) or as GPU instances (v0.7 default),
         // to compare frame time with `pico-cli perf` on the same scene. Logs the mode actually in use.

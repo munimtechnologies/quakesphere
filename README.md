@@ -1,14 +1,15 @@
 # Quakesphere
 
 A PICO OS 6 spatial app (Kotlin, PICO Spatial SDK 6.3.4) that puts every magnitude 6+ earthquake since
-2000 inside a see-through Earth on your desk, each at its real depth. Seen in 3D, the deep quakes no longer
-look like scattered dots. They line up into tilted sheets: the plates sinking under Japan, Tonga, the Andes
-and Indonesia, down to the 660 km boundary where earthquakes stop. Slice through any of them: the quakes in
+2000 inside a see-through Earth on your desk, each at its real depth, with the tectonic plate boundaries
+traced on the surface. Seen in 3D, the deep quakes no longer look like scattered dots. They line up into
+tilted sheets under the magenta subduction lines: the plates sinking under Japan, Tonga, the Andes and
+Indonesia, down to the 660 km boundary where earthquakes stop. Slice through any of them: the quakes in
 the slice grow on the globe while every other quake fades to a ghost, and a second window shows the sinking
 plate side-on, at true scale, with its measured dip. Replay 26 years in 45 seconds and every great quake
 rings from the spot where it struck, lower the deeper it was.
 
-Status: **v0.7, work in progress.** All SDK calls were checked against PICO's API reference (6.2.8 and
+Status: **v0.8, work in progress.** All SDK calls were checked against PICO's API reference (6.2.8 and
 6.3.4), PICO's Apache-2.0 sample apps and PICO's own agent guidelines (PICO-Intelligent-Plugins). A
 headless build and unit-test run is queued. The app has **not yet compiled or run on the PICO Emulator or a
 headset**. This README will say so when it has.
@@ -25,6 +26,11 @@ headset**. This README will say so when it has.
 - **A volume, not a window.** The globe is a wireframe Earth in a volumetric WindowContainer. Each
   earthquake is a glowing dot at its latitude, longitude and depth. Colour shows the depth class
   (shallow <70 km, intermediate 70-300 km, deep 300-700 km) and size shows magnitude.
+- **Plate boundaries.** Peter Bird's PB2002 model (52 plates) is traced on the surface as fine dotted
+  lines: pale green for ridges and transform faults, magenta for subduction zones, where one plate sinks
+  under another. With both on the globe you can see why the deep quakes are where they are: under the
+  magenta lines, on the side the plate sinks towards. A quake's card says how far it struck from the
+  nearest boundary and which two plates meet there. A switch hides the lines.
 - **Depth stretch.** At true scale even the deepest quakes sit only 11% of the way to the centre, so a
   slider stretches depth up to 5x to make the slabs readable. A faint inner shell marks 660 km.
 - **Hands and eyes.** Look at a dot and it lights up (system hover effect). Tap it, and a small label
@@ -43,10 +49,12 @@ headset**. This README will say so when it has.
   globe. Pitch falls with depth (eight steps over two and a half octaves, 0 to 700 km), so a burst of
   deep quakes under Tonga sounds different from a shallow sequence off Japan. The tones are synthesised
   in the app; there are no audio files.
-- **Side window** (Subwindow): the tour, the selected quake, filters, slices, depth stretch, spin and sound.
+- **Side window** (Subwindow): the tour, the selected quake, filters, slices, depth stretch, plate
+  boundaries, spin and sound.
 - **Toolbar**: replay 2000 to now in 45 seconds, a **live** view of the past 7 days of M2.5+ quakes from
   the public USGS feed, and the tour.
-- **Works offline.** The 2000-2026 catalogue is bundled with the app. Only the live view needs a network.
+- **Works offline.** The 2000-2026 catalogue and the plate boundaries are bundled with the app. Only the
+  live view needs a network.
 
 ## Drawing thousands of quakes inside PICO's frame budget
 
@@ -56,17 +64,19 @@ PICO's guideline for shared-space apps (the `spatial-sdk-guideline` skill in
 v0.6 Quakesphere drew each of its ~3,800 quakes as its own entity, with its own collider and hover effect:
 thousands of draw calls, far over that budget. From v0.7 the dots are **GPU instances**
 (`ModelComponent.meshInstances` with a `MeshInstancesResource`): one batch per depth colour and look
-(normal or faded), plus one for the slice outline, so the whole globe takes a handful of draw calls. Taps
-and gaze still work through a pool of 200 invisible tap targets. Every few hundred milliseconds they move
-to the dots on show: those inside the open slice first, then the largest. If instancing fails at runtime,
-the app falls back to one entity per quake by itself. The side window's footer says which mode is in use,
-and the `render` debug command switches between the two so frame time can be compared with
-`pico-cli perf`. The data report prints the cost of both modes for the real catalogue.
+(normal or faded), plus one for the slice outline, so the whole globe takes a handful of draw calls. The
+plate boundaries (v0.8), a few thousand dots spaced 0.75° apart, are two more batches. Taps and gaze still
+work through a pool of 200 invisible tap targets. Every few hundred milliseconds they move to the dots on
+show: those inside the open slice first, then the largest. If instancing fails at runtime, the app falls
+back to one entity per quake by itself and leaves the boundaries out. The side window's footer says which
+mode is in use, and the `render` debug command switches between the two so frame time can be compared
+with `pico-cli perf`. The data report prints the cost of both modes for the real catalogue.
 
 ## Build (headless, no Android Studio)
 
     ci/build-headless.sh        # SRC=<repo> OUT=<dir>: installs SDK + Gradle 8.10.2, fetches the
-                                # USGS catalogue into app/src/main/assets, runs unit tests, builds the APK
+                                # USGS catalogue and the PB2002 boundaries into app/src/main/assets,
+                                # runs unit tests, builds the APK
     ci/overlay-build.sh         # BASE_SHA=<commit> OVERLAY=<dir>: the same, on this repo at a commit
                                 # plus a folder of changed files (see docs/agentic-workflow.md); in a
                                 # container under 2.9 GB it shrinks Gradle's heap to 1152 MB, 1 worker
@@ -80,10 +90,13 @@ Unit tests (JVM, no device): CSV parsing, globe geometry, quaternions, region an
 placement, the cross-section maths (great-circle projection, date-line crossing, slice selection and the
 globe highlight mask, dip fitting), the replay sound (depth bands, pitch steps, WAV encoding, which quakes
 ring each frame), the guided tour (every caption checked against a hand-made catalogue whose numbers
-are worked out by hand, plus the player's clock), and the render plan (instance batches, which dots get
-tap targets, draw-call budget). When the real catalogue is present, `CatalogReportTest` writes
-`app/build/quakesphere-data-report.txt`: counts, the largest and deepest quakes, what each preset slice
-holds, the tour exactly as narrated, and the drawing cost of both render modes.
+are worked out by hand, plus the player's clock), the render plan (instance batches, which dots get
+tap targets, draw-call budget), and the plate boundaries (GeoJSON reading, even dot spacing along a line,
+distance from a point to a great-circle arc, the nearest boundary across the date line, plate names).
+When the real catalogue is present, `CatalogReportTest` writes `app/build/quakesphere-data-report.txt`:
+counts, the largest and deepest quakes, what each preset slice holds, the tour exactly as narrated, the
+drawing cost of both render modes, and how far each depth class of quakes lies from the nearest plate
+boundary, with the quakes farthest from any boundary.
 
 ## Test on the PICO Emulator
 
@@ -100,7 +113,7 @@ a receiver declared in the manifest. The emulator cannot script hand input, so d
 commands: `tour` (guided tour; `--es arg next|back|stop`, or a region name such as `Andes` to turn to it),
 `select <usgs-id>`, `largest`, `deepest`, `section <name>`, `slicehere`, `cut <id1>,<id2>`,
 `scale <0.5-1.6>`, `replay`, `pause`, `live`, `minmag <m>`, `stretch <1-5>`, `spin on|off`,
-`sound on|off`, `clear`, `render entities|instanced`. Release builds ignore them.
+`sound on|off`, `plates on|off`, `clear`, `render entities|instanced`. Release builds ignore them.
 
 ## How it was made
 
@@ -112,6 +125,11 @@ limits, is in [docs/agentic-workflow.md](docs/agentic-workflow.md).
 
 ## Changelog
 
+- **0.8.0** (2026-12-03): tectonic plate boundaries (PB2002, Bird 2003) traced on the globe as two GPU
+  instance batches, pale green for ridges and transforms and magenta for subduction zones, with a side-window
+  switch and a `plates` debug command; each quake's card says how far it struck from the nearest boundary
+  and which plates meet there; the build fetches the boundaries pinned to a commit; plate unit tests and a
+  boundary-distance section in the data report; version 0.8.0.
 - **0.7.0** (2026-12-02): quake dots are drawn as GPU instances (`MeshInstancesResource`), one batch per
   depth colour and look plus one for the slice outline, instead of one entity per quake. This brings the
   globe from thousands of draw calls to a handful, within PICO's shared-space guideline of about 80. A pool
@@ -142,6 +160,11 @@ limits, is in [docs/agentic-workflow.md](docs/agentic-workflow.md).
 - Earthquake data: [USGS ANSS ComCat](https://earthquake.usgs.gov/earthquakes/search/) and the
   [USGS real-time feeds](https://earthquake.usgs.gov/earthquakes/feed/v1.0/csv.php), public domain
   (U.S. Government work).
+- Plate boundaries: P. Bird (2003), An updated digital model of plate boundaries, *Geochemistry,
+  Geophysics, Geosystems* 4(3), 1027, doi:10.1029/2001GC000252. GeoJSON from
+  [fraxen/tectonicplates](https://github.com/fraxen/tectonicplates) (commit 339b0c5), Open Data Commons
+  Attribution License v1.0; credit Hugo Ahlenius, Nordpil and Peter Bird. Fetched at build time, not stored
+  in this repo.
 - PICO Spatial SDK: PICO's own terms. It is fetched at build time and not redistributed here.
 
 Contact: MV2, Munim, Inc., mv2@munimtech.com
