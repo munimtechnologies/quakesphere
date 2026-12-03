@@ -12,7 +12,8 @@ rings from the spot where it struck, lower the deeper it was.
 Status: **v0.8, work in progress.** All SDK calls were checked against PICO's API reference (6.2.8 and
 6.3.4), PICO's Apache-2.0 sample apps and PICO's own agent guidelines (PICO-Intelligent-Plugins). A
 headless build and unit-test run is queued. The app has **not yet compiled or run on the PICO Emulator or a
-headset**. This README will say so when it has.
+headset**. This README will say so when it has. The demo video will be recorded by a script
+([docs/demo-video.md](docs/demo-video.md)).
 
 ## What it does
 
@@ -79,7 +80,8 @@ with `pico-cli perf`. The data report prints the cost of both modes for the real
                                 # runs unit tests, builds the APK
     ci/overlay-build.sh         # BASE_SHA=<commit> OVERLAY=<dir>: the same, on this repo at a commit
                                 # plus a folder of changed files (see docs/agentic-workflow.md); in a
-                                # container under 2.9 GB it shrinks Gradle's heap to 1152 MB, 1 worker
+                                # container under 2.9 GB it shrinks Gradle's heap to 1152 MB, 1 worker;
+                                # also dry-runs the demo-video kit (demo-dryrun.txt)
 
 or with a local Android SDK and Gradle 8.10.2+: `gradle :app:testDebugUnitTest :app:assembleDebug`.
 The PICO Spatial SDK resolves from PICO's public Maven repository
@@ -109,11 +111,21 @@ Step-by-step instructions for judges, with a two-minute hands-and-eyes walk-thro
     adb shell am broadcast -p com.munimtech.quakesphere -a com.munimtech.quakesphere.DEBUG --es cmd section --es arg Tonga-Fiji
 
 Keep the `-p com.munimtech.quakesphere`: since Android 8 a broadcast without a package is not delivered to
-a receiver declared in the manifest. The emulator cannot script hand input, so debug builds accept these
-commands: `tour` (guided tour; `--es arg next|back|stop`, or a region name such as `Andes` to turn to it),
-`select <usgs-id>`, `largest`, `deepest`, `section <name>`, `slicehere`, `cut <id1>,<id2>`,
-`scale <0.5-1.6>`, `replay`, `pause`, `live`, `minmag <m>`, `stretch <1-5>`, `spin on|off`,
-`sound on|off`, `plates on|off`, `clear`, `render entities|instanced`. Release builds ignore them.
+a receiver declared in the manifest. For exact, repeatable control (tests and the demo recording), debug
+builds accept these commands: `tour` (guided tour; `--es arg next|back|stop`, or a region name such as
+`Andes` to turn to it), `select <usgs-id>`, `largest`, `deepest`, `section <name>`, `slicehere`,
+`cut <id1>,<id2>`, `scale <0.5-1.6>`, `replay`, `pause`, `live`, `minmag <m>`, `stretch <1-5>`,
+`spin on|off`, `sound on|off`, `plates on|off`, `clear`, `render entities|instanced`. Release builds ignore
+them. PICO Emulator 6.3.0 and later can also send real eye-hand input
+(`pico-cli emulator input tap --source eye_hand --x 0.5 --y 0.5`); the demo recording uses it for one pinch.
+
+## Demo video
+
+`ci/demo/record-demo.sh` installs the APK, launches it, waits for the app's "scene ready" log line and
+records a 2:56 demo with `pico-cli capture record` while it plays the timed shot list in
+`ci/demo/shots.txt` (debug commands, eye-hand taps and captions). It writes the caption file (`demo.srt`)
+from the actual shot times, a log of when each shot ran, and, because PICO's recorder has no audio track,
+muxes in host audio when given a recorder command. Details and examples: [docs/demo-video.md](docs/demo-video.md).
 
 ## How it was made
 
@@ -125,6 +137,10 @@ limits, is in [docs/agentic-workflow.md](docs/agentic-workflow.md).
 
 ## Changelog
 
+- **docs** (2026-12-03): scripted demo-video kit (`ci/demo/record-demo.sh`, `ci/demo/shots.txt`,
+  docs/demo-video.md) following PICO's own agent skills for deploying, recording and eye-hand input; the
+  overlay build dry-runs it; the README no longer says the emulator cannot script hand input (PICO
+  Emulator 6.3.0+ can).
 - **0.8.0** (2026-12-03): tectonic plate boundaries (PB2002, Bird 2003) traced on the globe as two GPU
   instance batches, pale green for ridges and transforms and magenta for subduction zones, with a side-window
   switch and a `plates` debug command; each quake's card says how far it struck from the nearest boundary

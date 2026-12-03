@@ -42,11 +42,11 @@ A globe volume opens with a side window on its left and a toolbar under it. *(un
 8. Switch on **Draw my own slice** and tap two quakes to cut anywhere. **Turn the slice 30°** rotates it.
 9. **Live: past 7 days** loads the current USGS feed (M2.5+).
 
-## Scripted run (emulator, no hand input)
+## Scripted run (emulator)
 
-Debug builds accept broadcasts, so every step above can be driven from a terminal. Keep the
-`-p com.munimtech.quakesphere`: since Android 8, a broadcast that names no package is not delivered to a
-receiver declared in the manifest, so without it the commands are silently dropped.
+Debug builds accept broadcasts, so every step above can be driven from a terminal with exact, repeatable
+results. Keep the `-p com.munimtech.quakesphere`: since Android 8, a broadcast that names no package is not
+delivered to a receiver declared in the manifest, so without it the commands are silently dropped.
 
     A="adb shell am broadcast -p com.munimtech.quakesphere -a com.munimtech.quakesphere.DEBUG"
     $A --es cmd tour                          # start the guided tour
@@ -60,7 +60,14 @@ receiver declared in the manifest, so without it the commands are silently dropp
     $A --es cmd replay
     $A --es cmd live
 
-The full list is in the README. Release builds ignore these commands.
+The full list is in the README. Release builds ignore these commands. PICO Emulator 6.3.0 and later can
+also send real eye-hand input, for example a pinch at the middle of the view:
+
+    pico-cli emulator input tap --source eye_hand --x 0.5 --y 0.5 --format json
+
+PICO's own guidance is that a `completed` receipt only means the input was sent; check the side window (or
+take a screenshot with `pico-cli capture screenshot --device <serial> --out view.png`) to see that it landed.
+*(unverified)*
 
 ## Render check: GPU instances vs one entity per quake
 
@@ -85,6 +92,11 @@ and the same line is logged at start (`adb logcat -s Quakesphere GlobeScene Plat
 3. In instanced mode, small dots (well below the largest 200 on show) cannot be tapped. That is the
    trade for the frame budget. Raise the magnitude filter, or open a slice, and the tap targets move to
    the dots that remain.
+
+## Demo video
+
+The demo is recorded by a script that plays a timed shot list on the emulator: see
+[demo-video.md](demo-video.md).
 
 ## Build it yourself
 

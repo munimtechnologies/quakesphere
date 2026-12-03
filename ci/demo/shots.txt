@@ -1,0 +1,38 @@
+# Copyright 2026 Munim, Inc. Licensed under the Apache License, Version 2.0 (Apache-2.0).
+# Quakesphere demo video, under 3 minutes. Played by ci/demo/record-demo.sh; see docs/demo-video.md.
+# "<seconds> <kind> [args]": cmd = debug broadcast, tap = real eye-hand pinch (REAL_TAPS=1),
+# caption = subtitle until the next caption ("-" clears), still = screenshot, end = last shot.
+
+@package com.munimtech.quakesphere
+@activity .app.LaunchActivity
+@logtag Quakesphere
+@length 176
+@lead 4
+
+0     caption Quakesphere: every magnitude 6+ earthquake since 2000, at its real depth, inside a see-through Earth.
+0     cmd spin on
+5     caption Made for PICO OS 6 in Kotlin (PICO Spatial SDK 6.3.4) by AI agents working for MV2 of Munim, Inc.
+9     tap 0.5 0.45
+10    caption Look at a quake and pinch: its card gives magnitude, depth, place and the nearest plate boundary.
+10.5  cmd largest
+16.5  cmd clear
+17    cmd spin off
+17.5  caption The guided tour. Every number in it is computed from the bundled catalogue when it starts.
+18    cmd tour
+24    caption -
+# The tour runs eight stops by itself (about 102 s): depth classes, the largest quakes, a slice through the
+# Tonga slab with its measured dip, the deepest quake, Japan, the replay with sound, and a hand-back.
+121   cmd tour stop
+121   still after-tour
+121.5 caption Plate boundaries (PB2002): magenta where one plate sinks under another. The deep quakes lie beneath.
+122   cmd plates off
+125   cmd plates on
+129   caption Slice anywhere: quakes inside grow, the rest fade, and a second window shows the plate side-on.
+129.5 cmd section Andes
+142   caption True scale: even the deepest quakes reach only 11% of the way to the Earth's centre.
+142.5 cmd stretch 1
+150   cmd stretch 3
+151   caption About 3,800 quakes in a handful of draw calls: GPU instancing keeps the globe inside PICO's budget.
+151.5 cmd spin on
+162   caption Open source (Apache-2.0): github.com/munimtechnologies/quakesphere
+171   end
