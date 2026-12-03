@@ -13,8 +13,9 @@ import kotlinx.coroutines.flow.SharedFlow
 data class DebugCommand(val cmd: String, val arg: String)
 
 /**
- * The PICO emulator cannot script hand or eye input, so automated tests and the demo recording drive the
- * app through broadcasts, for example:
+ * Exact, repeatable control for automated tests and the demo recording. PICO Emulator 6.3.0+ can send real
+ * eye-hand taps and drags (`pico-cli emulator input tap --source eye_hand`), but those land on screen
+ * coordinates, so a scripted run uses broadcasts to reach a given quake, slice or tour stop, for example:
  *   adb shell am broadcast -p com.munimtech.quakesphere -a com.munimtech.quakesphere.DEBUG --es cmd tour
  * The -p matters: since Android 8 a broadcast without a package is not delivered to a manifest receiver.
  * Only debuggable builds act on them.

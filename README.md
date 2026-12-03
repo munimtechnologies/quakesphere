@@ -10,10 +10,12 @@ plate side-on, at true scale, with its measured dip. Replay 26 years in 45 secon
 rings from the spot where it struck, lower the deeper it was.
 
 Status: **v0.8, work in progress.** All SDK calls were checked against PICO's API reference (6.2.8 and
-6.3.4), PICO's Apache-2.0 sample apps and PICO's own agent guidelines (PICO-Intelligent-Plugins). A
-headless build and unit-test run is queued. The app has **not yet compiled or run on the PICO Emulator or a
-headset**. This README will say so when it has. The demo video will be recorded by a script
-([docs/demo-video.md](docs/demo-video.md)).
+6.3.4), PICO's Apache-2.0 sample apps and PICO's own agent guidelines (PICO-Intelligent-Plugins). The app
+has **not yet compiled or run on the PICO Emulator or a headset**. From 2026-12-03 every commit is built by
+GitHub Actions ([build workflow](.github/workflows/build.yml)); its results are on the
+[`ci-results`](https://github.com/munimtechnologies/quakesphere/tree/ci-results) branch, and a debug APK, once
+one builds, is on the `ci-latest` prerelease. This README will say when the app has run on the emulator.
+The demo video will be recorded by a script ([docs/demo-video.md](docs/demo-video.md)).
 
 ## What it does
 
@@ -82,6 +84,9 @@ with `pico-cli perf`. The data report prints the cost of both modes for the real
                                 # plus a folder of changed files (see docs/agentic-workflow.md); in a
                                 # container under 2.9 GB it shrinks Gradle's heap to 1152 MB, 1 worker;
                                 # also dry-runs the demo-video kit (demo-dryrun.txt)
+    .github/workflows/build.yml # GitHub Actions: runs ci/build-headless.sh and the demo dry run on every
+                                # push to main that touches code; text results to the ci-results branch
+                                # (latest/ and history.tsv), the debug APK to the ci-latest prerelease
 
 or with a local Android SDK and Gradle 8.10.2+: `gradle :app:testDebugUnitTest :app:assembleDebug`.
 The PICO Spatial SDK resolves from PICO's public Maven repository
@@ -131,12 +136,18 @@ muxes in host audio when given a recorder command. Details and examples: [docs/d
 
 Quakesphere is made with AI agents (Claude) working for MV2 of Munim, Inc. An agent read PICO's public
 API reference, Apache-2.0 samples and agent guidelines, wrote the code and unit tests, and builds the APK
-in a sealed Linux container. Each iteration reads the compiler output and a `javap` dump of the SDK's real
-API and fixes the code. No human has written or reviewed the code yet. The full process, including its
-limits, is in [docs/agentic-workflow.md](docs/agentic-workflow.md).
+in a sealed Linux container and on GitHub Actions. Each iteration reads the compiler output and a `javap`
+dump of the SDK's real API and fixes the code. No human has written or reviewed the code yet. The full
+process, including its limits, is in [docs/agentic-workflow.md](docs/agentic-workflow.md). The draft
+contest write-up is in [docs/devpost.md](docs/devpost.md).
 
 ## Changelog
 
+- **ci** (2026-12-03): GitHub Actions build on every push to main (`.github/workflows/build.yml`): the
+  headless build and the demo dry run, text results published to the `ci-results` branch, the debug APK to
+  the `ci-latest` prerelease; agentic-workflow notes updated (eye-hand input in PICO Emulator 6.3.0+, the
+  demo kit, CI); the debug-command receiver's comment no longer says the emulator cannot script input;
+  draft Devpost write-up (docs/devpost.md).
 - **docs** (2026-12-03): scripted demo-video kit (`ci/demo/record-demo.sh`, `ci/demo/shots.txt`,
   docs/demo-video.md) following PICO's own agent skills for deploying, recording and eye-hand input; the
   overlay build dry-runs it; the README no longer says the emulator cannot script hand input (PICO
