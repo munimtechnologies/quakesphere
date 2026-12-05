@@ -13,9 +13,11 @@ only runs in two places, and a session never watches either one run:
 - a **sealed build box**: a Linux container (Eclipse Temurin 17) that sees one folder, has network access,
   keeps a cache volume between jobs and returns logs and files. Jobs wait in a queue shared with a lot of
   other work, so a round trip there takes hours or days;
-- from 2026-12-03, **GitHub Actions** on this public repository (see step 10), which builds every commit
-  within minutes and writes its results back to the repository as plain text, so the next session can read
-  them over the web.
+- from 2026-12-03, **one of MV2's own Linux machines** (an otherwise idle Ubuntu laptop). A session asks
+  another agent thread on that machine to fetch the repository, run `ci/build-headless.sh` at the lowest CPU
+  priority and write a plain-text report, which the next session reads. With a warm cache one app builds in
+  4-8 minutes (see step 10). A GitHub Actions build was also written, but the agents' publishing tool may
+  not commit workflow files, so there is no CI build on GitHub.
 
 Because every build is expensive to read back, each step below is meant to get as much as possible out of
 one build.
@@ -79,23 +81,34 @@ one build.
    times, and mux in host audio because PICO's recorder has no audio track. Every build dry-runs it, so the
    shot list and caption file are checked long before an emulator is available
    ([docs/demo-video.md](demo-video.md)).
-10. **Builds on GitHub Actions** (from 2026-12-03). `.github/workflows/build.yml` runs `ci/build-headless.sh`
-    on every push to `main` that touches code, dry-runs the demo kit, and publishes the text results (steps,
-    compiler errors, test results, data report, API dump) to the `ci-results` branch, which a session can
-    read like any web page. When the APK builds, it is attached to the prerelease `ci-latest`. This turns a
-    round trip of days in the shared queue into minutes, at no cost (public repositories build free).
+10. **What the compiler said.** Quakesphere's first real compile (sealed build box, 2026-12-03) found **one
+    error** in about 9,000 lines of Kotlin: `ToolbarDefaults.CornerRadius` is internal in SDK 6.3.4, although
+    PICO's reference page shows it as the parameter's default. The 6.2.8 fallback build had four errors, so
+    6.3.4 was kept. The fix (`Toolbar(cornerSize = 32.dp)`) was applied as a patch and the next build, on
+    MV2's own Linux machine the same day, was green: no compile errors, 61 JVM unit tests passed, data
+    report written, a 29.7 MB debug APK. Starhold, built from the same patterns, went green the same evening
+    with the identical fix. The fix reached `main` byte for byte in v0.8.1: a script on a fresh clone changed
+    only the call line and the import, so the committed file is the one that compiled. New code is first
+    published to a separate staging repository, built and tested there, and only then committed here.
 11. **Two apps, one round of fixes.** The sister app [Starhold](https://github.com/munimtechnologies/starhold)
     (the stars within 82 light years, with a time machine) uses only SDK calls that Quakesphere uses, and
     since its v0.4 the same GPU-instanced drawing. One round of compiler fixes therefore serves both.
+12. **Check the emulator before asking for it.** On 2026-12-05 an agent thread on MV2's Windows laptop
+    (RTX 3070 Laptop GPU, 8 GB) installed `pico-cli` 1.0.0 into a scratch folder and ran only its read-only
+    checks. `pico-cli emulator doctor` reports the Windows virtualization prerequisites as ready, and the
+    GPU meets PICO's stated 8 GB. Still missing there: Java for pico-cli's installer, the Android 35 platform
+    and the emulator itself. `pico-cli emulator install` (and `emulator start` when no emulator is present)
+    accepts PICO's licence for the user without a prompt, so the agents stopped at that point: accepting a
+    licence is a person's decision, not an agent's.
 
 ## Honest limits
 
-- As of 2026-12-03 the app has not compiled yet: its first builds were waiting in the shared queue, and the
-  GitHub Actions build is new. This page will record what the compiler said and how many rounds it took.
+- The app compiles, passes its unit tests and builds an APK (step 10), but as of 2026-12-05 it has **not run
+  on the PICO Emulator or a headset**. Rendering, input, sound and frame rate are unverified until it does.
 - The API reference does not say whether a `MeshInstancesResource` changed after it is attached is drawn
   again at once, or whether an empty batch draws its base mesh. The code is written to be safe either
   way (a 1 mm base mesh, batches hidden when empty), but only the emulator can confirm it.
 - Depths and positions come straight from USGS ComCat; the app shows catalogue locations, not
   relocated ones, and its dip fits are simple straight lines through quakes deeper than 70 km.
 - Running on the emulator and a headset, and the demo video, need a person with a desktop and a PICO
-  developer account. The agents cannot do those steps alone.
+  developer account who accepts PICO's terms (step 12). The agents cannot do those steps alone.

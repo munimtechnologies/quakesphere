@@ -1,8 +1,11 @@
 # Making the demo video
 
-Status (2026-12-03): the recording kit is written but has **not been run on an emulator yet**, because the
-app itself has not compiled yet. Its shot list and caption output are checked by a dry run in every
-headless build (`demo-dryrun.txt`). This file will say when a real recording has been made.
+Status (2026-12-05): the recording kit is written but has **not been run on an emulator yet**. The app
+compiles and builds a debug APK (see [docs/sdk-api-check.md](sdk-api-check.md)), but no PICO Emulator is
+installed on MV2's machines yet: `pico-cli emulator install` (or `emulator start` with no emulator present)
+accepts PICO's licence for the user, so a person has to take that step. The shot list and caption output
+are checked by a dry run in every headless build (`demo-dryrun.txt`). This file will say when a real
+recording has been made.
 
 The contest asks for a demo video under 3 minutes. Quakesphere's is recorded by a script, not by hand, so
 it can be re-made exactly after every build and the result matches the APK the judges install:
@@ -32,7 +35,9 @@ Times in the table are shot-list times; the video runs 4 s ahead of them (the re
 ## What you need
 
 - The PICO Emulator (PICO Developer Center), version 6.3.0 or later for the eye-hand tap, started with
-  `pico-cli emulator start`, or a PICO OS 6 headset over adb.
+  `pico-cli emulator start`, or a PICO OS 6 headset over adb. Installing the emulator through pico-cli
+  accepts PICO's licence, and pico-cli's installer needs Java and the Android 35 platform. The emulator
+  opens a window (there is no headless mode), and PICO lists it for Windows and macOS with an 8 GB GPU.
 - `pico-cli` 1.0 or later (`npm install -g @picoxr/pico-cli`, Node 20+) and `adb` on the PATH.
 - bash (macOS, Linux, or Git Bash on Windows). `ffmpeg` and `ffprobe` are optional: with them the script
   muxes the audio in, burns in captions (`BURN=1`) and checks the length.

@@ -57,26 +57,32 @@ built around getting the most out of every build:
   is plain Kotlin under JVM unit tests; SDK code stays thin.
 - A headless build script installs the toolchain, fetches pinned data, runs the tests, builds the APK
   against SDK 6.3.4 (retrying 6.2.8), writes a data report that prints the tour exactly as narrated, and
-  dumps the SDK's real API with `javap` so the next session fixes errors against real signatures. GitHub
-  Actions runs it on every commit and writes the results back to the repository for the agents to read.
-- The **PICO CLI** drives testing and the demo: `app install/launch/logcat`, `emulator input tap --source
-  eye_hand`, `capture screenshot/record`, `perf`. The demo video is recorded by a script from a timed shot
-  list.
+  dumps the SDK's real API with `javap` so the next session fixes errors against real signatures. It runs
+  in a sealed Linux container or, through another agent thread, on one of MV2's own Linux machines, and
+  every result comes back as plain text for the next session to read.
+- The **PICO CLI** is built into the testing instructions and the demo script: `app install/launch/logcat`,
+  `emulator input tap --source eye_hand`, `capture screenshot/record`, `perf`. The demo video is recorded
+  by a script from a timed shot list. An agent thread also used `pico-cli emulator doctor` to check that
+  MV2's Windows laptop meets the emulator's prerequisites before asking a person to install it.
 - The full process, with its limits: [docs/agentic-workflow.md](agentic-workflow.md).
 
 ## Challenges we ran into
 
 - **No shell, slow builds.** Every compile went through a shared queue that took hours to days, so each
-  build had to return as much evidence as possible (tests, data report, API dump, demo dry run). Moving
-  builds to GitHub Actions cut that round trip.
+  build had to return as much evidence as possible (tests, data report, API dump, demo dry run). Running
+  builds through an agent thread on one of MV2's own idle Linux machines brought a warm build down to 4-8
+  minutes. (A GitHub Actions build was written too, but the agents' publishing tool may not commit
+  workflow files, so there is none.)
 - **The frame budget.** Thousands of separate entities would never hold 90 fps in shared space; GPU
   instancing with a small, re-assigned pool of tap targets kept hand and eye input working.
 - **Scripting spatial input.** Android 8+ silently drops manifest broadcasts without `-p <package>`; a review
-  caught that before any emulator run. PICO Emulator 6.3.0's eye-hand input arrived mid-build and now
-  drives the demo's real pinch.
+  caught that before any emulator run. PICO Emulator 6.3.0's eye-hand input arrived mid-build; the demo
+  script uses it for one real pinch.
 - **Honest geology.** Catalogue depths are not relocated hypocentres, and the dip fits are straight lines;
   the app says so.
-- [Compiler rounds: fill in from the first green build.]
+- **One compile error in about 9,000 lines.** The first real compile against SDK 6.3.4 found a single
+  error: `ToolbarDefaults.CornerRadius`, which PICO's reference page shows as a default, is internal. With
+  `Toolbar(cornerSize = 32.dp)` the next build was green (61 JVM unit tests passed, debug APK built).
 
 ## Accomplishments that we're proud of
 
@@ -91,7 +97,9 @@ built around getting the most out of every build:
 - PICO's own agent skills are the best specification for an agent: they change, and re-reading them each
   round caught both a performance problem and a new emulator capability.
 - Keeping the logic SDK-free made most of the app testable without a device.
-- [What the first compile taught: fill in.]
+- Checking every call against the published API reference before the first compile left the compiler one
+  error to find, and that one came from the reference page itself; a `javap` dump of the real SDK is the
+  final word.
 
 ## What's next
 
@@ -101,9 +109,9 @@ built around getting the most out of every build:
 
 ## Built with
 
-Kotlin, PICO Spatial SDK 6.3.4, Jetpack Compose, PICO CLI, Android Gradle Plugin, GitHub Actions, Claude
-(Anthropic Claude Agent SDK), USGS ComCat (public domain), PB2002 plate boundaries (Bird 2003; GeoJSON by
-Hugo Ahlenius/Nordpil, ODC-By 1.0).
+Kotlin, PICO Spatial SDK 6.3.4, Jetpack Compose, PICO CLI, Android Gradle Plugin, Claude (Anthropic Claude
+Agent SDK), USGS ComCat (public domain), PB2002 plate boundaries (Bird 2003; GeoJSON by Hugo
+Ahlenius/Nordpil, ODC-By 1.0).
 
 ## Links
 
