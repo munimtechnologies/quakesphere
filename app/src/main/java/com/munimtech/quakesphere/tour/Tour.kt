@@ -7,6 +7,9 @@ import com.munimtech.quakesphere.geo.CrossSection
 import com.munimtech.quakesphere.geo.DipFit
 import com.munimtech.quakesphere.geo.GlobeMath
 import com.munimtech.quakesphere.geo.LatLon
+import com.munimtech.quakesphere.geo.NearestBoundary
+import com.munimtech.quakesphere.geo.PlateBoundary
+import com.munimtech.quakesphere.geo.Plates
 import com.munimtech.quakesphere.geo.SectionMath
 import com.munimtech.quakesphere.geo.SectionPoint
 import com.munimtech.quakesphere.geo.Sections
@@ -51,6 +54,9 @@ data class SliceSummary(val section: CrossSection, val count: Int, val deepestKm
     fun dipWords(): String? = fit?.let { "towards the " + SectionMath.dipDirection(section, it) }
 }
 
+/** The quake farthest from any plate boundary, and that boundary. */
+data class FarQuake(val quake: Quake, val nearest: NearestBoundary)
+
 /**
  * Builds the guided tour from the catalogue itself, so every number in a caption is the app's own data and
  * the tour adapts when the catalogue changes. Stops whose data is missing are left out. About 100 seconds.
@@ -60,14 +66,21 @@ object TourScript {
     const val JAPAN_RADIUS_KM = 600.0
     val JAPAN_CENTRE = LatLon(40.0, 143.0)
 
+    /** The "far from any plate edge" stop is shown only when its quake is at least this far (km) from a boundary. */
+    const val FAR_MIN_KM = 500.0
+
+    /** How many quakes the quick nearest-dot pass hands on to the exact boundary distance. */
+    const val FAR_SHORTLIST = 12
+
     private val DAY: DateTimeFormatter =
         DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US).withZone(ZoneOffset.UTC)
 
     /**
      * [minMag] is the smallest magnitude the globe and the slice window show, so slice counts in the captions
-     * match what the user sees.
+     * match what the user sees. [plates] are the PB2002 boundaries; without them the "far from any plate edge"
+     * stop is left out.
      */
-    fun build(catalog: Catalog, minMag: Double = 6.0): List<TourStep> {
+    fun build(catalog: Catalog, minMag: Double = 6.0, plates: List<PlateBoundary> = emptyList()): List<TourStep> {
         val steps = ArrayList<TourStep>()
         val quakes = catalog.quakes
         if (quakes.isEmpty()) return steps
@@ -103,7 +116,7 @@ object TourScript {
                     "plates sinking into the mantle.",
                 percent(shallow, quakes.size), deep,
             ),
-            seconds = 12.0,
+            seconds = 11.0,
             spin = true,
         )
 
@@ -121,7 +134,7 @@ object TourScript {
             } else {
                 "Magnitude ${fmt1(top.mag)}, ${placeOf(top)}, on ${day(top)}, ${top.depthKm.roundToInt()} km down.$energyWords"
             },
-            seconds = 12.0,
+            seconds = 11.0,
             select = top,
             face = LatLon(top.lat, top.lon),
             spin = false,
@@ -140,7 +153,7 @@ object TourScript {
                     title = "Slice open a sinking plate",
                     body = "This window slices through Tonga at true scale. It holds ${sum.count} quakes within 150 km of the cut, " +
                         "the deepest ${sum.deepestKm.roundToInt()} km down.$dip",
-                    seconds = 15.0,
+                    seconds = 14.0,
                     clearSelection = true,
                     section = s,
                     spin = false,
@@ -160,7 +173,7 @@ object TourScript {
             title = "The deepest",
             body = "Magnitude ${fmt1(deepest.mag)}, ${placeOf(deepest)}, on ${day(deepest)}: " +
                 "${deepest.depthKm.roundToInt()} km down$where660. How rock can break at this pressure is still debated.",
-            seconds = 12.0,
+            seconds = 11.0,
             select = deepest,
             face = LatLon(deepest.lat, deepest.lon),
             spin = false,
@@ -183,7 +196,7 @@ object TourScript {
                     title = "Japan",
                     body = "The biggest quake near northern Japan was magnitude ${fmt1(giant.mag)}, ${placeOf(giant)}, on " +
                         "${day(giant)}, $depthWords.$dip",
-                    seconds = 14.0,
+                    seconds = 12.0,
                     select = giant,
                     section = s,
                     spin = false,
@@ -191,7 +204,34 @@ object TourScript {
             }
         }
 
-        // 7. The replay, with sound.
+        // 7. Far from any plate edge: the exception that shows the rule.
+        farthestFromBoundaries(quakes.filter { it.mag >= minMag }, plates)?.let { far ->
+            if (far.nearest.distanceKm >= FAR_MIN_KM) {
+                val q = far.quake
+                val why = if (q.place.contains("Hawaii", ignoreCase = true)) {
+                    " Hawaii sits in the middle of the Pacific plate, over a hotspot: its big quakes come from the " +
+                        "weight and movement of its own volcanoes."
+                } else {
+                    " Quakes inside a plate are rarer, and what sets them off differs from place to place."
+                }
+                steps += TourStep(
+                    id = "far",
+                    title = "Far from any plate edge",
+                    body = String.format(
+                        Locale.US,
+                        "Most big quakes strike where plates meet. This one did not: magnitude %s, %s, on %s, " +
+                            "%,.0f km from the nearest plate boundary.",
+                        fmt1(q.mag), placeOf(q), day(q), far.nearest.distanceKm,
+                    ) + why,
+                    seconds = 11.0,
+                    select = q,
+                    face = LatLon(q.lat, q.lon),
+                    spin = false,
+                )
+            }
+        }
+
+        // 8. The replay, with sound.
         val m7 = quakes.count { it.mag >= 7.0 }
         steps += TourStep(
             id = "replay",
@@ -202,19 +242,19 @@ object TourScript {
                     "high notes are shallow, low notes deep. The slice fills in as the years pass.",
                 m7,
             ),
-            seconds = 16.0,
+            seconds = 13.0,
             clearSelection = true,
             startReplay = true,
             spin = true,
         )
 
-        // 8. Hand back to the user (the replay keeps playing).
+        // 9. Hand back to the user (the replay keeps playing).
         steps += TourStep(
             id = "yours",
             title = "Now it's yours",
             body = "Tap any dot to read about it. Pick another plate to slice, or draw your own slice through two quakes. " +
                 "Live shows the past seven days. Grab the base to turn the Earth.",
-            seconds = 10.0,
+            seconds = 8.0,
             spin = true,
         )
         return steps
@@ -224,6 +264,32 @@ object TourScript {
         val pts: List<SectionPoint> = SectionMath.select(s, catalog.lats, catalog.lons, catalog.depths)
             .filter { catalog.mags[it.index] >= minMag }
         return SliceSummary(s, pts.size, pts.maxOfOrNull { it.depthKm } ?: 0.0, SectionMath.fitDip(pts))
+    }
+
+    /**
+     * The quake farthest from any boundary line. A quick pass ranks every quake by its distance to the nearest
+     * boundary dot (dots lie on the lines, at most half a dot spacing, about 42 km, from any point of them); the
+     * [shortlist] farthest then get the exact distance. The answer is the true farthest quake or one within
+     * half a dot spacing of it. About 4,000 quakes x 3,000 dots: tens of milliseconds, once per tour.
+     */
+    fun farthestFromBoundaries(quakes: List<Quake>, plates: List<PlateBoundary>, shortlist: Int = FAR_SHORTLIST): FarQuake? {
+        if (quakes.isEmpty() || plates.isEmpty()) return null
+        val dots = Plates.dots(plates).map { Plates.unit(LatLon(it.lat, it.lon)) }
+        if (dots.isEmpty()) return null
+        // Cosine of the angle to the nearest dot: the smaller, the farther.
+        val nearestCos = DoubleArray(quakes.size)
+        for (i in quakes.indices) {
+            val u = Plates.unit(LatLon(quakes[i].lat, quakes[i].lon))
+            var best = -2.0
+            for (d in dots) {
+                val c = u[0] * d[0] + u[1] * d[1] + u[2] * d[2]
+                if (c > best) best = c
+            }
+            nearestCos[i] = best
+        }
+        return quakes.indices.sortedBy { nearestCos[it] }.take(shortlist.coerceAtLeast(1))
+            .mapNotNull { i -> Plates.nearest(LatLon(quakes[i].lat, quakes[i].lon), plates)?.let { FarQuake(quakes[i], it) } }
+            .maxByOrNull { it.nearest.distanceKm }
     }
 
     fun totalSeconds(steps: List<TourStep>): Double = steps.sumOf { it.seconds }

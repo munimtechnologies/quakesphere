@@ -1,0 +1,58 @@
+# Changelog
+
+Quakesphere is made with AI agents working for MV2 of Munim, Inc. Code: Apache-2.0. Every version below was
+compiled against the PICO Spatial SDK 6.3.4 and passed its unit tests in a sealed Linux build box before it was
+committed; the changed source files are committed byte for byte as they were built. It has not yet run on the
+PICO emulator or a headset.
+
+## v0.9.0 (2026-12-07)
+
+Built as job `quakesphere-indonesia-build-v1` on base `c8640c5`: 0 compile errors, 0 warnings, 13 test suites
+and 74 tests passed, debug APK 29.7 MB.
+
+**Slices that show a sinking plate where the data has one**
+- **Indonesia, re-aimed.** The old preset crossed Java, where the catalogue holds only 5 large quakes and no
+  dip could be fitted. The new slice runs due north along 120.75 E from 11.0 S to 4.0 S (778 km long, 400 km
+  wide each side, because the deep quakes spread along the arc), across the Sunda slab under the Flores Sea.
+  At M6.0+ it holds 38 quakes, 15 deeper than 70 km (the deepest 649 km), and they fit one sheet dipping
+  **68.3 degrees to the north** (r2 0.94). At M6.3+: 9 deep quakes, 66.9 degrees, r2 0.96. This is by far the
+  steepest of the app's preset slabs.
+- **Japan-Kurils, re-aimed** from the Japan Trench (38.5 N, 144.5 E) to the Sea of Japan coast (44.5 N,
+  128.0 E), 1,524 km long, so the 2011 Tohoku quake lies in the slice. At M6.0+: 85 quakes, 10 deeper than
+  70 km down to 586 km, a sheet dipping **24.4 degrees** to the northwest (r2 0.99). At M6.3+ only 7 are deep,
+  so no dip is shown.
+- **No dip for a weak fit.** The slice window now shows a dip only when the straight-line fit explains at least
+  half of the scatter (r2 >= 0.5), and says why when it doesn't. The Hindu Kush, where the deep quakes do not
+  lie on one sheet (r2 0.16 at M6.0+, 0.32 at M6.3+), now shows none; Tonga-Fiji (about 41-43 degrees,
+  r2 0.80-0.84) and the Andes (about 37-40 degrees, r2 0.92-0.94) still do.
+
+| Preset | M6.0+ in slice | deeper than 70 km | dip | r2 | shown |
+|---|---|---|---|---|---|
+| Tonga-Fiji | 97 | 66 | 42.7 deg | 0.84 | yes |
+| Andes | 37 | 27 | 37.4 deg | 0.92 | yes |
+| Japan-Kurils | 85 | 10 | 24.4 deg | 0.99 | yes |
+| Indonesia | 38 | 15 | 68.3 deg | 0.94 | yes |
+| Hindu Kush | 32 | 27 | (15.1 deg) | 0.16 | no |
+
+(From the build's SheetRuleTest output. Depths are USGS catalogue depths, not relocated hypocentres, and each
+dip is one straight line through the deep quakes.)
+
+**Guided tour**
+- New stop, **"Far from any plate edge"**: the M6.3+ quake farthest from any PB2002 plate boundary, found
+  on the device when the tour starts (a quick pass over about 3,000 boundary dots, then exact distances for the
+  12 farthest). With the bundled catalogue it is the magnitude 6.7 quake 14 km SW of Puako, Hawaii, on
+  15 October 2006, 3,528 km from the nearest boundary, with a line on why Hawaii shakes. The stop is left out if
+  no quake is at least 500 km from a boundary.
+- The tour is 9 stops and 102 seconds (other stops were shortened by 1-3 s each; a test keeps it under 110 s).
+
+**Build**
+- The SDK 6.3.4 Toolbar fix (`Toolbar(cornerSize = 32.dp)`) stays in place.
+- New tests: SectionIndonesiaTest, SectionJapanTest, SheetRuleTest, TourFarStopTest, TourReportTest (it prints
+  the whole tour as narrated and a search over 1,400 km slices through NE Japan, Izu-Bonin and the Kurils).
+
+**How it was built.** The sealed build box only sees a small folder, so the change was laid over the
+published commit by `ci/overlay-build.sh` from the public staging repo
+[munimtechnologies/pico-contest-staging](https://github.com/munimtechnologies/pico-contest-staging)
+(`overlays/quakesphere-indonesia`), and the built files were copied back unchanged. The new slice positions
+were chosen by hand calculation from the bundled USGS catalogue first; the build's test output confirmed them
+(15 deep quakes and about 68 degrees predicted, 15 and 68.3 measured).

@@ -224,9 +224,10 @@ object SectionMath {
 object Sections {
     val presets = listOf(
         CrossSection("Tonga-Fiji", LatLon(-20.5, -171.5), LatLon(-17.5, 176.5)),
-        CrossSection("Japan-Kurils", LatLon(39.0, 145.5), LatLon(42.5, 128.5)),
+        CrossSection("Japan-Kurils", LatLon(38.5, 144.5), LatLon(44.5, 128.0)),
         CrossSection("Andes", LatLon(-22.5, -72.5), LatLon(-25.0, -61.0)),
-        CrossSection("Indonesia", LatLon(-11.5, 112.0), LatLon(-3.0, 113.5)),
+        // Indonesia: due north across the Sunda slab under Flores; 400 km wide because its deep M6+ quakes spread along the arc.
+        CrossSection("Indonesia", LatLon(-11.0, 120.75), LatLon(-4.0, 120.75), halfWidthKm = 400.0),
         CrossSection("Hindu Kush", LatLon(34.0, 69.0), LatLon(39.0, 72.5)),
     )
 

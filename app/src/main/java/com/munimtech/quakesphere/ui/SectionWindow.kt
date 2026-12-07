@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import com.munimtech.quakesphere.geo.DepthClass
 import com.munimtech.quakesphere.geo.GlobeMath
 import com.munimtech.quakesphere.geo.SectionMath
+import com.munimtech.quakesphere.geo.SheetRule
 import com.munimtech.quakesphere.ui.SectionPlot.PLOT_H_DP
 import com.munimtech.quakesphere.ui.SectionPlot.PLOT_W_DP
 import com.pico.spatial.ui.design.Text
@@ -66,7 +67,8 @@ fun SectionWindow(modifier: Modifier = Modifier) {
         val points = remember(inSlice, cursor) {
             if (cursor == Long.MAX_VALUE) inSlice else inSlice.filter { catalog.quakes[it.index].timeMillis <= cursor }
         }
-        val fit = remember(points) { SectionMath.fitDip(points) }
+        val rawFit = remember(points) { SectionMath.fitDip(points) }
+        val fit = SheetRule.sheetOrNull(rawFit)
         val lengthKm = remember(s) { SectionMath.lengthKm(s) }
         val k = SectionPlot.kmToDp(lengthKm)
         val selectedId = SectionStore.selected?.id
@@ -155,7 +157,13 @@ fun SectionWindow(modifier: Modifier = Modifier) {
                 "The dashed line is a straight fit through the ${fit.n} quakes deeper than 70 km " +
                     "(R² ${String.format(Locale.US, "%.2f", fit.r2)}). Real slabs bend, so treat the dip as an average."
             } else {
-                "Fewer than 8 quakes deeper than 70 km here, so no dip is fitted. Lower the magnitude filter or widen the slice."
+                if (rawFit != null) {
+                    "The ${rawFit.n} quakes deeper than 70 km here do not line up in one sheet " +
+                        "(R² ${String.format(Locale.US, "%.2f", rawFit.r2)}), so no dip is shown. Real slabs can bend, tear " +
+                        "or hang almost straight down; try a shorter slice or draw your own cut."
+                } else {
+                    "Fewer than 8 quakes deeper than 70 km here, so no dip is fitted. Lower the magnitude filter or widen the slice."
+                }
             },
             fontSize = 13.sp,
         )

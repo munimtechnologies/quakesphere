@@ -301,7 +301,7 @@ private fun startTour(state: AppState, scene: GlobeScene, showSection: (CrossSec
     state.replay = 1.0
     state.cutMode = false
     state.cutFirst = null
-    val player = TourPlayer(TourScript.build(state.catalog, state.minMag.toDouble()))
+    val player = TourPlayer(TourScript.build(state.catalog, state.minMag.toDouble(), state.plates))
     val first = player.start()
     if (first == null) {
         stopTour(state)
