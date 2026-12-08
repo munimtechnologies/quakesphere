@@ -5,6 +5,46 @@ compiled against the PICO Spatial SDK 6.3.4 and passed its unit tests in a seale
 committed; the changed source files are committed byte for byte as they were built. It has not yet run on the
 PICO emulator or a headset.
 
+## v0.10.0 (2026-12-07)
+
+Built as job `quakesphere-compare-build-v1` on base `c8640c5` with the v0.9.0 change set replayed first: 0 compile
+errors, 0 warnings, 14 test suites and 77 tests passed, debug APK 29.7 MB.
+
+**Sinking plates side by side**
+- New view in the cross-section window: every ready-made slice's sinking plate drawn as one straight line from a
+  shared starting point at 70 km depth down to that slice's deepest quake. Across and down share one scale, so the
+  angle on screen is the plate's average dip, and the 660 km boundary is marked.
+- Open it with the side-panel button **"Compare the plates side by side"**; the buttons under the plot go back
+  to a single slice. Choosing any slice elsewhere also closes it.
+- Only slices whose deep quakes pass the v0.9.0 sheet rule (at least 8 quakes deeper than 70 km and r2 >= 0.5)
+  are drawn. The legend names each slice in its line's colour and says why one is left out.
+- It follows the magnitude filter, and the picture changes with it:
+
+| Slice | M6.0+ deep quakes | dip | r2 | deepest | horizontal run | drawn |
+|---|---|---|---|---|---|---|
+| Indonesia | 15 | 68.3 deg north | 0.94 | 649 km | 230 km | yes |
+| Tonga-Fiji | 66 | 42.7 deg west | 0.84 | 688 km | 670 km | yes |
+| Andes | 27 | 37.4 deg east | 0.92 | 579 km | 665 km | yes |
+| Japan-Kurils | 10 | 24.4 deg northwest | 0.99 | 586 km | 1,139 km | yes |
+| Hindu Kush | 27 | (15.1 deg) | 0.16 | 231 km | | no, not one sheet |
+
+  At M6.3+ Japan-Kurils drops out (7 deep quakes, too few for a fit) and three are drawn: Indonesia 66.9 deg,
+  Tonga-Fiji 41.1 deg, Andes 40.0 deg.
+
+(From the build's SlabCompareTest output. These are straight-line averages through USGS catalogue depths, not
+relocated hypocentres; real slabs bend. The view shows known geology at a glance. It is not a new measurement.)
+
+**Other**
+- Debug command `compare` (and `compare off`) over adb, for scripted screenshots and the demo recording.
+- New files: `geo/SlabCompare.kt` (pure Kotlin), `ui/SlabCompareView.kt`, `SlabCompareTest.kt` (3 tests: the
+  bundled catalogue, an empty catalogue, and the run growing as the dip flattens).
+
+**How it was built.** The change was stacked on the v0.9.0 change set inside the build box: the patch script
+cloned the public staging repo
+[munimtechnologies/pico-contest-staging](https://github.com/munimtechnologies/pico-contest-staging) at `6e8a595`,
+replayed `overlays/quakesphere-indonesia`, then applied `overlays/quakesphere-compare`. The script counts every
+edit it makes and the build log shows each count at 1. The built files were copied back unchanged.
+
 ## v0.9.0 (2026-12-07)
 
 Built as job `quakesphere-indonesia-build-v1` on base `c8640c5`: 0 compile errors, 0 warnings, 13 test suites

@@ -99,6 +99,7 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
 
     val showSection: (CrossSection) -> Unit = { s ->
         SectionStore.section = s
+        SlabCompareStore.on = false
         state.cutMode = false
         state.cutFirst = null
         try {
@@ -461,6 +462,11 @@ private fun SidePanel(state: AppState, scene: GlobeScene, showSection: (CrossSec
             }
         }
         state.tour?.let { Text(it.blurb, fontSize = 15.sp) }
+        Button(onClick = {
+            stopTour(state)
+            showSection(SectionStore.section ?: Sections.presets.first())
+            SlabCompareStore.on = true
+        }) { Text("Compare the plates side by side", fontSize = 14.sp) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Switch(checked = state.cutMode, onCheckedChange = { state.cutMode = it; state.cutFirst = null })
             Text(
@@ -603,6 +609,7 @@ private fun runCommand(
             "stop" -> stopTour(state)
             else -> SlabTours.all.firstOrNull { it.name.equals(c.arg, ignoreCase = true) }?.let { state.goTo(it) }
         }
+        "compare" -> { showSection(SectionStore.section ?: Sections.presets.first()); SlabCompareStore.on = c.arg != "off" }
         "section" -> Sections.named(c.arg)?.let(showSection)
         "slicehere" -> state.selected?.let { q ->
             showSection(SectionMath.around("Through M${fmt1(q.mag.toFloat())}", LatLon(q.lat, q.lon), 90.0))

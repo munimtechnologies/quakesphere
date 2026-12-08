@@ -50,6 +50,10 @@ object SectionPlot {
  */
 @Composable
 fun SectionWindow(modifier: Modifier = Modifier) {
+    if (SlabCompareStore.on) {
+        SlabCompareView(modifier)
+        return
+    }
     val s = SectionStore.section
     Column(modifier = modifier.padding(28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (s == null) {
