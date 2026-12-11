@@ -66,7 +66,7 @@ fun SectionWindow(modifier: Modifier = Modifier) {
         val cursor = SectionStore.cursorMillis
         val inSlice = remember(s, catalog, minMag) {
             SectionMath.select(s, catalog.lats, catalog.lons, catalog.depths)
-                .filter { catalog.quakes[it.index].mag >= minMag }
+                .filter { catalog.quakes[it.index].mag >= MagFilter.threshold(minMag) }
         }
         val points = remember(inSlice, cursor) {
             if (cursor == Long.MAX_VALUE) inSlice else inSlice.filter { catalog.quakes[it.index].timeMillis <= cursor }

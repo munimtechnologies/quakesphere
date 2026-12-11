@@ -1,9 +1,45 @@
 # Changelog
 
 Quakesphere is made with AI agents working for MV2 of Munim, Inc. Code: Apache-2.0. Every version below was
-compiled against the PICO Spatial SDK 6.3.4 and passed its unit tests in a sealed Linux build box before it was
-committed; the changed source files are committed byte for byte as they were built. It has not yet run on the
-PICO emulator or a headset.
+compiled against the PICO Spatial SDK 6.3.4 and passed its unit tests on Linux (in a sealed build box, or on
+MV2's own Ubuntu machine where noted) before it was committed; the changed source files are committed byte for
+byte as they were built. It has not yet run on the PICO emulator or a headset.
+
+## v0.11.0 (2026-12-08)
+
+Built on MV2's own Ubuntu machine (thread "PICO overlay build 5") on main (v0.10.0, `601904c`) with the overlay
+`quakesphere-v011b` from staging `99b1c2e`: 0 compile errors, 0 warnings, 16 test suites and 83 tests passed,
+debug APK 29.7 MB.
+
+**Every quake the filter names is now shown**
+- Fixed: the magnitude sliders hold single-precision numbers, and 6.3 in single precision is 6.3000002, a hair
+  above the catalogue's 6.3. Up to v0.10.0 the setting "M6.3 and larger", which is where the app opens, hid
+  every quake of exactly magnitude 6.3: 427 of the 1,957 M6.3+ quakes (about a fifth). The same happened at
+  M6.4, M6.8, M6.9, M7.3 and other settings. The globe, the replay sound, the live feed, the slice window, the
+  plates-side-by-side view and the tour now all use one threshold (`ui/MagFilter.kt`) that equals the magnitude
+  on the panel.
+- The M6.3+ slice numbers quoted for v0.9.0 and v0.10.0 came from unit tests, which used the exact value, so
+  they describe what the app shows from this version on.
+
+**Guided tour**
+- When the filter hides part of the catalogue, the welcome caption now also says how many quakes are on show,
+  for example "Now the 1,957 of magnitude 6.3 or more are on show; lower the magnitude slider to see them all."
+
+**Demo and version**
+- The APK now reports version 0.11.0 (versionCode 11); it had said 0.8.0 since v0.8.
+- Demo shot list (`ci/demo/shots.txt`): shows every M6+ quake (`minmag 6`) so the tour's numbers match the
+  dots, adds the plates-side-by-side view after the Andes slice, says "About 4,000 quakes", and ends at 173 s in
+  a 178 s recording (under the contest's 3 minutes). The build's dry run of the recording script passed.
+
+**How it was built.** The shared build queue had no free memory, so the build ran on MV2's idle Ubuntu laptop:
+the overlay
+[`overlays/quakesphere-v011b`](https://github.com/munimtechnologies/pico-contest-staging/tree/main/overlays/quakesphere-v011b)
+was laid over main by `ci/overlay-build.sh`; the patch script counts every edit and the build log shows each
+count at 1. New tests: MagFilterTest (every slider step from 2.5 to 8.0, and the bundled catalogue: 1,957 M6.3+
+quakes, 1,530 shown before the fix, 1,957 now), TourShownTest (3 tests). The patch is a fixed set of text edits
+on a pinned commit, so the files committed here were written again from the same overlay by the same script in
+a sealed job (`quakesphere-v011-build-v3`, which runs no compiler) and compared with the built files' SHA-256
+values one by one; all matched.
 
 ## v0.10.0 (2026-12-07)
 

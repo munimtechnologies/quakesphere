@@ -70,7 +70,7 @@ private fun slabColor(name: String): Color {
 fun SlabCompareView(modifier: Modifier = Modifier) {
     val catalog = SectionStore.catalog
     val minMag = SectionStore.minMag
-    val rows = remember(catalog, minMag) { SlabCompare.rows(catalog, minMag.toDouble()) }
+    val rows = remember(catalog, minMag) { SlabCompare.rows(catalog, MagFilter.threshold(minMag)) }
     val drawn = remember(rows) { SlabCompare.drawn(rows) }
     val k = SlabComparePlot.kmToDp(SlabCompare.widestRunKm(rows))
 

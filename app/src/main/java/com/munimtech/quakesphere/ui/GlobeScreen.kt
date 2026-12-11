@@ -163,7 +163,7 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
             if (!state.liveMode) {
                 val c = state.cursorMillis()
                 if (state.minMag != lastMin || c != lastCursor) {
-                    scene.applyCatalogFilter(state.minMag.toDouble(), c)
+                    scene.applyCatalogFilter(MagFilter.threshold(state.minMag), c)
                     lastMin = state.minMag
                     lastCursor = c
                     state.visibleCount = scene.visibleCatalogCount()
@@ -171,7 +171,7 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
                 // Replay sound: every M7+ quake the cursor passed this frame rings from its own place.
                 if (state.playing && state.soundOn && cueCursor != Long.MIN_VALUE) {
                     val passed = ReplayCues.between(catalog.times, cueCursor, c)
-                    for (i in ReplayCues.audible(passed, catalog.mags, state.minMag.toDouble())) {
+                    for (i in ReplayCues.audible(passed, catalog.mags, MagFilter.threshold(state.minMag))) {
                         scene.playQuake(catalog.quakes[i])
                     }
                 }
@@ -183,7 +183,7 @@ fun GlobeScreen(modifier: Modifier = Modifier) {
                 }
             } else {
                 if (state.liveMinMag != lastLiveMin) {
-                    scene.applyLiveFilter(state.liveMinMag.toDouble())
+                    scene.applyLiveFilter(MagFilter.threshold(state.liveMinMag))
                     lastLiveMin = state.liveMinMag
                 }
                 if (SectionStore.cursorMillis != Long.MAX_VALUE) SectionStore.cursorMillis = Long.MAX_VALUE
@@ -302,7 +302,7 @@ private fun startTour(state: AppState, scene: GlobeScene, showSection: (CrossSec
     state.replay = 1.0
     state.cutMode = false
     state.cutFirst = null
-    val player = TourPlayer(TourScript.build(state.catalog, state.minMag.toDouble(), state.plates))
+    val player = TourPlayer(TourScript.build(state.catalog, MagFilter.threshold(state.minMag), state.plates))
     val first = player.start()
     if (first == null) {
         stopTour(state)
