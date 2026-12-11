@@ -9,23 +9,26 @@ the slice grow on the globe while every other quake fades to a ghost, and a seco
 plate side-on, at true scale, with its measured dip. Replay 26 years in 45 seconds and every great quake
 rings from the spot where it struck, lower the deeper it was.
 
-Status: **v0.8, work in progress.** All SDK calls were checked against PICO's API reference (6.2.8 and
-6.3.4), PICO's Apache-2.0 sample apps and PICO's own agent guidelines (PICO-Intelligent-Plugins). The app
-has **not yet compiled or run on the PICO Emulator or a headset**. From 2026-12-03 every commit is built by
-GitHub Actions ([build workflow](.github/workflows/build.yml)); its results are on the
-[`ci-results`](https://github.com/munimtechnologies/quakesphere/tree/ci-results) branch, and a debug APK, once
-one builds, is on the `ci-latest` prerelease. This README will say when the app has run on the emulator.
-The demo video will be recorded by a script ([docs/demo-video.md](docs/demo-video.md)).
+Status: **v0.11.0, work in progress.** All SDK calls were checked against PICO's API reference (6.2.8 and
+6.3.4), PICO's Apache-2.0 sample apps and PICO's own agent guidelines (PICO-Intelligent-Plugins). Every
+version since 2026-12-03 compiles against the SDK and builds a debug APK on Linux (a sealed build box, or
+MV2's own Ubuntu machine), with its unit tests passing (v0.11.0: 16 suites, 83 tests); each GitHub release
+names the build it came from, and [CHANGELOG.md](CHANGELOG.md) says how each version was built. The app
+has **not yet run on the PICO Emulator or a headset**. This README will say when it has. Testing
+instructions for judges: [docs/testing.md](docs/testing.md). The demo video will be recorded by a script
+([docs/demo-video.md](docs/demo-video.md)).
 
 ## What it does
 
-- **A guided tour** (about 100 seconds; "Take the tour" in the side window or "Tour" on the toolbar). It
-  walks through the catalogue's own story. First the welcome, then how many quakes are shallow and how
-  many deep. Next come the largest quakes, with their energy compared to a magnitude 7, and a slice
-  through the sinking plate under Tonga with its measured dip. After that, the deepest quake, then Japan
-  and its biggest quake, and finally the replay with sound. Every number in a caption is computed from
-  the bundled catalogue when the tour starts, so it stays true if the data changes. Back, Next and End
-  buttons; tapping a quake ends the tour.
+- **A guided tour** (9 stops, about 100 seconds; "Take the tour" in the side window or "Tour" on the
+  toolbar). It walks through the catalogue's own story. First the welcome, which says how many quakes are
+  on show at the current magnitude setting, then how many are shallow and how many deep. Next come the
+  largest quakes, with their energy compared to a magnitude 7, and a slice through the sinking plate under
+  Tonga with its measured dip. After that, the deepest quake, the quake farthest from any plate edge (a
+  magnitude 6.7 under Hawaii, 3,528 km from the nearest boundary), then Japan and its biggest quake, and
+  finally the replay with sound. Every number in a caption is computed from the bundled catalogue when the
+  tour starts, so it stays true if the data changes. Back, Next and End buttons; tapping a quake ends the
+  tour.
 - **A volume, not a window.** The globe is a wireframe Earth in a volumetric WindowContainer. Each
   earthquake is a glowing dot at its latitude, longitude and depth. Colour shows the depth class
   (shallow <70 km, intermediate 70-300 km, deep 300-700 km) and size shows magnitude.
@@ -46,8 +49,13 @@ The demo video will be recorded by a script ([docs/demo-video.md](docs/demo-vide
   rest of the world still faintly there for context. The section window plots every quake within 150 km
   of the line by distance and depth on **one shared scale**, so the angle you see is the real angle. It
   fits a line through the quakes deeper than 70 km and reports the plate's average dip and direction (for
-  example "towards the west"). Selecting a quake on the globe rings it in the section. During a replay
-  the section fills in with time, so you watch the plate's outline appear quake by quake.
+  example "towards the west"), but only when the fit explains at least half the scatter; under the Hindu
+  Kush, where the deep quakes do not lie on one sheet, it says so instead. Selecting a quake on the globe
+  rings it in the section. During a replay the section fills in with time, so you watch the plate's
+  outline appear quake by quake.
+- **Sinking plates side by side.** One button in the section window draws every preset slice's plate as
+  a single line from a shared start at 70 km depth, on one scale, so the dips can be compared at a glance:
+  about 68 degrees under Indonesia, 43 under Tonga, 37 under the Andes, 24 under Japan.
 - **Spatial sound.** During the replay each M7+ quake plays a short tone from its own position on the
   globe. Pitch falls with depth (eight steps over two and a half octaves, 0 to 700 km), so a burst of
   deep quakes under Tonga sounds different from a shallow sequence off Japan. The tones are synthesised
@@ -64,7 +72,7 @@ The demo video will be recorded by a script ([docs/demo-video.md](docs/demo-vide
 PICO's guideline for shared-space apps (the `spatial-sdk-guideline` skill in
 [PICO-Intelligent-Plugins](https://github.com/Pico-Developer/PICO-Intelligent-Plugins), reference
 `performance-budgets.md`) budgets about **30 active entities and 80 draw calls per frame** at 90 fps. Up to
-v0.6 Quakesphere drew each of its ~3,800 quakes as its own entity, with its own collider and hover effect:
+v0.6 Quakesphere drew each of its ~4,000 quakes as its own entity, with its own collider and hover effect:
 thousands of draw calls, far over that budget. From v0.7 the dots are **GPU instances**
 (`ModelComponent.meshInstances` with a `MeshInstancesResource`): one batch per depth colour and look
 (normal or faded), plus one for the slice outline, so the whole globe takes a handful of draw calls. The
@@ -83,32 +91,33 @@ with `pico-cli perf`. The data report prints the cost of both modes for the real
     ci/overlay-build.sh         # BASE_SHA=<commit> OVERLAY=<dir>: the same, on this repo at a commit
                                 # plus a folder of changed files (see docs/agentic-workflow.md); in a
                                 # container under 2.9 GB it shrinks Gradle's heap to 1152 MB, 1 worker;
-                                # also dry-runs the demo-video kit (demo-dryrun.txt)
-    .github/workflows/build.yml # GitHub Actions: runs ci/build-headless.sh and the demo dry run on every
-                                # push to main that touches code; text results to the ci-results branch
-                                # (latest/ and history.tsv), the debug APK to the ci-latest prerelease
+                                # also dry-runs the demo-video kit (demo-dryrun.txt); at the end it stops
+                                # only the Gradle daemons it started itself
 
-or with a local Android SDK and Gradle 8.10.2+: `gradle :app:testDebugUnitTest :app:assembleDebug`.
+There is no GitHub Actions workflow: builds run in MV2's own sealed Linux build boxes and on his Ubuntu
+machine, and each release names the build it came from. Or build with a local Android SDK and Gradle
+8.10.2+: `gradle :app:testDebugUnitTest :app:assembleDebug`.
 The PICO Spatial SDK resolves from PICO's public Maven repository
 (`https://artifact.bytedance.com/repository/Volcengine`). Toolchain versions match PICO's SpatialUI
 sample (AGP 8.8.2, Kotlin 2.0.0, SDK BOM 6.3.4). `-PspatialBom=6.2.8` builds against the previous SDK.
 
 Unit tests (JVM, no device): CSV parsing, globe geometry, quaternions, region angles, depth classes, label
 placement, the cross-section maths (great-circle projection, date-line crossing, slice selection and the
-globe highlight mask, dip fitting), the replay sound (depth bands, pitch steps, WAV encoding, which quakes
-ring each frame), the guided tour (every caption checked against a hand-made catalogue whose numbers
-are worked out by hand, plus the player's clock), the render plan (instance batches, which dots get
-tap targets, draw-call budget), and the plate boundaries (GeoJSON reading, even dot spacing along a line,
-distance from a point to a great-circle arc, the nearest boundary across the date line, plate names).
-When the real catalogue is present, `CatalogReportTest` writes `app/build/quakesphere-data-report.txt`:
-counts, the largest and deepest quakes, what each preset slice holds, the tour exactly as narrated, the
-drawing cost of both render modes, and how far each depth class of quakes lies from the nearest plate
-boundary, with the quakes farthest from any boundary.
+globe highlight mask, dip fitting and the sheet rule), the plates-side-by-side view, the magnitude filter
+(every slider step against the real catalogue), the replay sound (depth bands, pitch steps, WAV encoding,
+which quakes ring each frame), the guided tour (every caption checked against a hand-made catalogue whose
+numbers are worked out by hand, plus the player's clock and the far-from-any-boundary search), the render
+plan (instance batches, which dots get tap targets, draw-call budget), and the plate boundaries (GeoJSON
+reading, even dot spacing along a line, distance from a point to a great-circle arc, the nearest boundary
+across the date line, plate names). When the real catalogue is present, `CatalogReportTest` writes
+`app/build/quakesphere-data-report.txt`: counts, the largest and deepest quakes, what each preset slice
+holds, the tour exactly as narrated, the drawing cost of both render modes, and how far each depth class of
+quakes lies from the nearest plate boundary, with the quakes farthest from any boundary.
 
 ## Test on the PICO Emulator
 
-Step-by-step instructions for judges, with a two-minute hands-and-eyes walk-through, are in
-[docs/testing.md](docs/testing.md). In short:
+Step-by-step instructions for judges, with PICO's own smoke test applied to this app and a two-minute
+hands-and-eyes walk-through, are in [docs/testing.md](docs/testing.md). In short:
 
     pico-cli app install app/build/outputs/apk/debug/app-debug.apk
     adb shell am broadcast -p com.munimtech.quakesphere -a com.munimtech.quakesphere.DEBUG --es cmd tour
@@ -118,16 +127,16 @@ Step-by-step instructions for judges, with a two-minute hands-and-eyes walk-thro
 Keep the `-p com.munimtech.quakesphere`: since Android 8 a broadcast without a package is not delivered to
 a receiver declared in the manifest. For exact, repeatable control (tests and the demo recording), debug
 builds accept these commands: `tour` (guided tour; `--es arg next|back|stop`, or a region name such as
-`Andes` to turn to it), `select <usgs-id>`, `largest`, `deepest`, `section <name>`, `slicehere`,
-`cut <id1>,<id2>`, `scale <0.5-1.6>`, `replay`, `pause`, `live`, `minmag <m>`, `stretch <1-5>`,
-`spin on|off`, `sound on|off`, `plates on|off`, `clear`, `render entities|instanced`. Release builds ignore
-them. PICO Emulator 6.3.0 and later can also send real eye-hand input
+`Andes` to turn to it), `select <usgs-id>`, `largest`, `deepest`, `section <name>`, `compare [off]`,
+`slicehere`, `cut <id1>,<id2>`, `scale <0.5-1.6>`, `replay`, `pause`, `live`, `minmag <m>`,
+`stretch <1-5>`, `spin on|off`, `sound on|off`, `plates on|off`, `clear`, `render entities|instanced`.
+Release builds ignore them. PICO Emulator 6.3.0 and later can also send real eye-hand input
 (`pico-cli emulator input tap --source eye_hand --x 0.5 --y 0.5`); the demo recording uses it for one pinch.
 
 ## Demo video
 
 `ci/demo/record-demo.sh` installs the APK, launches it, waits for the app's "scene ready" log line and
-records a 2:56 demo with `pico-cli capture record` while it plays the timed shot list in
+records a 178-second demo with `pico-cli capture record` while it plays the timed shot list in
 `ci/demo/shots.txt` (debug commands, eye-hand taps and captions). It writes the caption file (`demo.srt`)
 from the actual shot times, a log of when each shot ran, and, because PICO's recorder has no audio track,
 muxes in host audio when given a recorder command. Details and examples: [docs/demo-video.md](docs/demo-video.md).
@@ -136,22 +145,28 @@ muxes in host audio when given a recorder command. Details and examples: [docs/d
 
 Quakesphere is made with AI agents (Claude) working for MV2 of Munim, Inc. An agent read PICO's public
 API reference, Apache-2.0 samples and agent guidelines, wrote the code and unit tests, and builds the APK
-in a sealed Linux container and on GitHub Actions. Each iteration reads the compiler output and a `javap`
-dump of the SDK's real API and fixes the code. No human has written or reviewed the code yet. The full
-process, including its limits, is in [docs/agentic-workflow.md](docs/agentic-workflow.md). The draft
-contest write-up is in [docs/devpost.md](docs/devpost.md).
+in a sealed Linux container (or on MV2's own Ubuntu machine when the shared build queue is full). Each
+iteration reads the compiler output and a `javap` dump of the SDK's real API and fixes the code; the
+built source files are committed byte for byte, checked by SHA-256. No human has written or reviewed the
+code yet. The full process, including its limits, is in [docs/agentic-workflow.md](docs/agentic-workflow.md).
+The draft contest write-up is in [docs/devpost.md](docs/devpost.md).
 
 ## Changelog
 
-- **ci** (2026-12-03): GitHub Actions build on every push to main (`.github/workflows/build.yml`): the
-  headless build and the demo dry run, text results published to the `ci-results` branch, the debug APK to
-  the `ci-latest` prerelease; agentic-workflow notes updated (eye-hand input in PICO Emulator 6.3.0+, the
-  demo kit, CI); the debug-command receiver's comment no longer says the emulator cannot script input;
-  draft Devpost write-up (docs/devpost.md).
+From v0.9.0 the changelog, with how each version was built and tested, is in [CHANGELOG.md](CHANGELOG.md).
+
+- **0.11.0** (2026-12-08): every quake the magnitude filter names is shown (the default "M6.3 and larger"
+  had hidden the 427 quakes of exactly M6.3, a single-precision rounding); the tour's welcome says how many
+  quakes are on show; APK version 0.11.0.
+- **0.10.0** (2026-12-07): sinking plates side by side in the section window; `compare` debug command.
+- **0.9.0** (2026-12-07): Indonesia and Japan-Kurils slices re-aimed to where the catalogue holds a
+  sinking plate; no dip shown for a weak fit; a ninth tour stop, "Far from any plate edge".
+- **docs** (2026-12-05): the build story corrected: no GitHub Actions build exists; builds run in sealed
+  Linux boxes and on MV2's own machine, and the app compiles and builds an APK since 2026-12-03.
 - **docs** (2026-12-03): scripted demo-video kit (`ci/demo/record-demo.sh`, `ci/demo/shots.txt`,
   docs/demo-video.md) following PICO's own agent skills for deploying, recording and eye-hand input; the
-  overlay build dry-runs it; the README no longer says the emulator cannot script hand input (PICO
-  Emulator 6.3.0+ can).
+  overlay build dry-runs it; draft Devpost write-up (docs/devpost.md); the README no longer says the
+  emulator cannot script hand input (PICO Emulator 6.3.0+ can).
 - **0.8.0** (2026-12-03): tectonic plate boundaries (PB2002, Bird 2003) traced on the globe as two GPU
   instance batches, pale green for ridges and transforms and magenta for subduction zones, with a side-window
   switch and a `plates` debug command; each quake's card says how far it struck from the nearest boundary

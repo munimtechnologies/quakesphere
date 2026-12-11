@@ -103,9 +103,20 @@ else
 fi
 export GRADLE_OPTS="-Xmx128m -Xss1m"
 
+# Gradle daemons that were already running before this build belong to someone else (on a shared machine,
+# another build): note their PIDs so they are left alone at the end.
+DAEMONS_BEFORE=$(pgrep -f GradleDaemon 2>/dev/null | sort | tr '\n' ' ')
+echo "DAEMONS before=[${DAEMONS_BEFORE}]" | tee -a "$REPORT"
+
 # Hand over to the normal build; it writes steps.txt, test results, the APK and the API dump to $OUT.
 sed 's/\r$//' /tmp/base/ci/build-headless.sh > /tmp/build-headless.sh
 SRC=/tmp/base OUT="$OUT" bash /tmp/build-headless.sh
-# Stop any Gradle daemon this build left behind, so the next build in the same box starts with its memory free.
-pkill -f GradleDaemon 2> /dev/null || true
+# Stop only the Gradle daemons this build started, by PID, so the next build in the same box starts with its
+# memory free and a build running beside this one on a shared machine keeps its own daemon. (Until 2026-12-11
+# this was `pkill -f GradleDaemon`, which killed every daemon on the host.)
+KILLED=""
+for PID in $(pgrep -f GradleDaemon 2>/dev/null); do
+  case " ${DAEMONS_BEFORE}" in *" $PID "*) ;; *) kill "$PID" 2>/dev/null && KILLED="$KILLED$PID " ;; esac
+done
+echo "DAEMONS killed=[${KILLED}] left=[$(pgrep -f GradleDaemon 2>/dev/null | sort | tr '\n' ' ')]" | tee -a "$REPORT"
 exit 0
